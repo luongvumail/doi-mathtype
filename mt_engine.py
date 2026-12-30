@@ -627,6 +627,21 @@ def layout(row, size, full, level=0):
                     boxes.append(pv.space(0.025 * size))
                 elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node.ch in ")]}|":
                     boxes.append(pv.space(0.04 * size))
+            elif (
+                node.ch != " "
+                and isinstance(prev, tuple)
+                and prev[0] == "script"
+                and node.ch not in ")]},;:.!?"
+            ):
+                # Them khoang tho sau chi so duoi/tren (vd x_2 y_2, d_1 d_2, A^2 B)
+                # Dac biet chu in nghieng co duoi nho sang trai (y, f, j, p, g, q) de tranh cham chi so duoi
+                has_sub = bool(prev[1])
+                if has_sub and node.tf == TF_VARIABLE and node.ch in "fjpqy":
+                    boxes.append(pv.space(0.11 * size))
+                elif has_sub and node.tf == TF_VARIABLE and node.ch in "g":
+                    boxes.append(pv.space(0.06 * size))
+                elif node.tf in (TF_VARIABLE, TF_LCGREEK, TF_UCGREEK, TF_NUMBER, TF_TEXT):
+                    boxes.append(pv.space(0.035 * size))
 
             boxes.append(box)
         elif node[0] == "script":
