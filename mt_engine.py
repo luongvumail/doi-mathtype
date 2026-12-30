@@ -45,12 +45,12 @@ TF_VECTOR = 7     # Times New Roman (bold)
 TF_NUMBER = 8     # Times New Roman (upright)
 TF_MTEXTRA = 11   # MT Extra
 
-# Khoang cach chuan lay nguyen tu EQN_PREFS cua file MathType chuan (62 bytes)
+# 30 thong so gian cach theo % lay nguyen tu EQN_PREFS cua MathType 7.4 chuan (61 bytes)
 _STD_SPACING_HEX = (
     "1e 41 50 f4 15 0f 41 00 f4 45 f4 25 f4 8f 42 5f "
-    "41 00 f4 10 0f 43 5f 41 00 f2 1f 20 a5 f2 0a 25 "
-    "f4 8f 21 f4 10 0f 41 00 f4 0f 48 f4 17 f4 8f 41 "
-    "00 f2 1a 5f 44 5f 45 f4 5f 45 f4 5f 41 0f"
+    "41 00 f4 10 0f 43 5f 41 00 f4 8f 45 f4 2a 5f 48 "
+    "f4 8f 41 00 f4 10 0f 40 f4 8f 41 7f 48 f4 10 0f "
+    "41 2a 5f 44 5f 45 f4 5f 45 f4 5f 41 0f"
 )
 _STD_SPACING_NIBBLES = [
     int(c, 16) for c in _STD_SPACING_HEX.replace(" ", "")
@@ -198,8 +198,8 @@ class Ch:
 
 
 def _make_space(style: str) -> Ch:
-    """Dau cach sach dung Times New Roman (0x0020) de MathType khong bao gio hien dau ?."""
-    return Ch(" ", TF_TEXT, 0x0020, 0x20, style)
+    """Dau cach sach dung Times New Roman (0x0020) giong het MathType chuan."""
+    return Ch(" ", TF_TEXT, 0x0020, None, style)
 
 
 def _is_greek(ch: str) -> bool:
@@ -215,8 +215,7 @@ def _classify(ch, mode):
     if mode == "text":
         if ch in _SPACES:
             return _make_space("space_text")
-        f8 = ord(ch) if ord(ch) < 128 else None
-        return Ch(ch, TF_TEXT, ord(ch), f8)
+        return Ch(ch, TF_TEXT, ord(ch), None)
     if ch in _SPACES:
         return _make_space("space_math")
     ch = _ALIASES.get(ch, ch)
@@ -244,7 +243,6 @@ def _classify(ch, mode):
 
 def _chars(text, mode):
     text = "".join(c for c in text if c not in _INVISIBLE or mode == "text")
-    # chu toan hoc Unicode (𝑥, 𝐴, ...) -> chu thuong tuong ung
     text = "".join(unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF else c for c in text)
     out, i = [], 0
     while i < len(text):
@@ -261,7 +259,6 @@ def _chars(text, mode):
             i += 1
             continue
 
-        # Tu tieng Viet khong co the <m:nor/> (vd: voi, hoac, va, UCNL...) -> dung thang dong nhat
         if mode in ("math", "plain") and ch.isalpha() and not _is_greek(ch) and ch not in _BB:
             j = i
             while j < len(text) and text[j].isalpha() and not _is_greek(text[j]) and text[j] not in _BB:
@@ -284,7 +281,6 @@ def _chars(text, mode):
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 2. OMML -> CAY TRUNG GIAN + DON KHOANG TRANG THUA
-#    Moi nut la Ch hoac tuple (loai, ...); mot "hang" la list cac nut.
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _m(local):
@@ -330,7 +326,6 @@ def _is_text_char(node) -> bool:
 
 def _clean_spaces(row):
     """Loai bo khoang trang thua quanh toan tu/dau cau de MathType tu dan cach chuan."""
-    # 1. Don de quy trong cac nhanh con truoc
     cleaned = []
     for node in row:
         if isinstance(node, Ch):
@@ -372,13 +367,11 @@ def _clean_spaces(row):
             else:
                 cleaned.append(node)
 
-    # 2. Cat khoang trang o dau va cuoi hang/o
     while cleaned and _is_space(cleaned[0]):
         cleaned.pop(0)
     while cleaned and _is_space(cleaned[-1]):
         cleaned.pop()
 
-    # 3. Loc cum khoang trang o giua hang
     out = []
     i = 0
     n = len(cleaned)
@@ -400,34 +393,27 @@ def _clean_spaces(row):
         has_text = any(c.style == "space_text" for c in run)
         explicit_gap = has_keep or len(run) >= 2
 
-        # Khoang trang ben trong hoac sat chu tieng Viet (vd: "voi a > 0") -> giu 1 dau cach sach
         if has_text or _is_text_char(prev) or _is_text_char(nxt):
             count = min(len(run), 3) if has_keep else 1
             out.extend(_make_space("space_text") for _ in range(count))
             continue
 
-        # Khong bao gio de dau cach gan truoc chi so tren/duoi
         if isinstance(nxt, tuple) and nxt[0] == "script":
             continue
 
-        # Khoang trang quanh toan tu (+, -, =, <=, =>, in...) -> MathType tu gian cach
         if not has_keep and (_is_op(prev) or _is_op(nxt)):
             continue
 
-        # Khoang trang sat ben trong ngoac hoac truoc dau phay/cham phay
         if not explicit_gap:
             if isinstance(prev, Ch) and prev.ch in "([{":
                 continue
             if isinstance(nxt, Ch) and nxt.ch in ")]},;:.":
                 continue
-            # Sau dau phay/cham phay don (vd: "a, b") -> MathType tu them khoang cach
             if isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch in ",;:":
                 continue
-            # Sau ten ham (vd: "sin x", "cos A") -> MathType tu them thin space
             if isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch.isalpha():
                 continue
 
-        # Con lai la khoang trang co chu y (vd: tach 2 cong thuc hoac truoc dieu kien "(a != 0)")
         count = min(len(run), 3) if explicit_gap else 1
         out.extend(_make_space("space_keep") for _ in range(count))
 
@@ -542,12 +528,12 @@ def _parse_node(node):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 3. CAY -> ANH XEM TRUOC (WMF) — DAN TRANG THOANG CHUAN MATHTYPE
+# 3. CAY -> ANH XEM TRUOC (WMF) — HIEU CHINH THEO MATHTYPE 7.4 CHUAN
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _symbol_box(c, size):
     if c.ch == " ":
-        return pv.space(0.28 * size)
+        return pv.space(0.25 * size)
     if c.style == "bb":
         return pv.double_struck(c.ch, size)
     if c.tf == TF_MTEXTRA:
@@ -578,66 +564,70 @@ def layout(row, size, full, level=0):
                 if not unary:
                     if level == 0:
                         if node.ch in _REL:
-                            gap = 0.30 * size
+                            gap = 0.21 * size
                         elif node.ch == "⋅":
-                            gap = 0.18 * size
+                            gap = 0.10 * size
                         else:
-                            gap = 0.23 * size
+                            gap = 0.17 * size
                     else:
-                        gap = (0.10 if node.ch in _REL else 0.08) * size
+                        gap = (0.08 if node.ch in _REL else 0.06) * size
                     boxes += [pv.space(gap), box, pv.space(gap)]
                     prev = node
                     continue
 
             if node.tf == TF_FUNCTION and node.ch in ",;" and level == 0:
-                boxes += [box, pv.space(0.22 * size)]
+                boxes += [box, pv.space(0.16 * size)]
                 prev = node
                 continue
 
             if node.tf == TF_FUNCTION and node.ch == ":" and level == 0:
-                boxes += [pv.space(0.14 * size), box, pv.space(0.22 * size)]
+                boxes += [pv.space(0.15 * size), box, pv.space(0.18 * size)]
                 prev = node
                 continue
 
-            # Khoang tho chuan MathType giua ham, so, bien nghieng, ngoac
             if node.ch != " " and isinstance(prev, Ch) and prev.ch != " ":
                 if node.tf == TF_FUNCTION and node.ch.isalpha() and prev.tf != TF_FUNCTION:
-                    boxes.append(pv.space(0.15 * size))
+                    boxes.append(pv.space(0.13 * size))
                 elif prev.tf == TF_FUNCTION and prev.ch.isalpha() and node.tf != TF_FUNCTION:
                     if node.ch not in "([":
-                        boxes.append(pv.space(0.16 * size))
+                        boxes.append(pv.space(0.14 * size))
                 elif prev.tf == TF_NUMBER and node.tf in (TF_VARIABLE, TF_LCGREEK, TF_UCGREEK):
-                    boxes.append(pv.space(0.045 * size))
+                    boxes.append(pv.space(0.03 * size))
                 elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node.tf in (TF_VARIABLE, TF_LCGREEK):
-                    boxes.append(pv.space(0.035 * size))
+                    boxes.append(pv.space(0.025 * size))
                 elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node.ch in ")]}|":
-                    boxes.append(pv.space(0.06 * size))
+                    boxes.append(pv.space(0.04 * size))
 
             boxes.append(box)
         elif node[0] == "script":
             base = boxes.pop() if boxes else pv.Box()
             italic_base = isinstance(prev, Ch) and prev.tf in (TF_VARIABLE, TF_LCGREEK)
-            small = full * (7 / 12 if level == 0 else 5 / 12)
+            small = full * (0.58 if level == 0 else 0.42)
             sub = layout(node[1], small, full, level + 1) if node[1] else None
             sup = layout(node[2], small, full, level + 1) if node[2] else None
             boxes.append(pv.scripts(base, sub, sup, size, italic_base=italic_base))
         else:
-            # Khoang tho truoc cau truc (phan so, can, mu goc, ngoac)
             if isinstance(prev, Ch) and prev.ch != " ":
                 if prev.tf == TF_FUNCTION and prev.ch.isalpha():
                     if not (node[0] == "fence" and node[1] == "("):
-                        boxes.append(pv.space(0.16 * size))
+                        boxes.append(pv.space(0.14 * size))
                 elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node[0] in ("frac", "root", "fence", "over"):
-                    boxes.append(pv.space(0.045 * size))
+                    boxes.append(pv.space(0.03 * size))
             boxes.append(_layout_struct(node, size, full, level))
         prev = node
-    return pv.hbox(boxes)
+
+    out = pv.hbox(boxes)
+    if level > 0 and boxes:
+        # Khung dong cua chi so tren/duoi (58% / 42%) theo font Times New Roman
+        out.a = max(out.a, 0.92 * size)
+        out.d = max(out.d, 0.30 * size)
+    return out
 
 
 def _layout_struct(node, size, full, level):
     kind = node[0]
     sub = lambda row: layout(row, size, full, level)
-    small = lambda row: layout(row, full * (7 / 12 if level == 0 else 5 / 12), full, level + 1)
+    small = lambda row: layout(row, full * (0.58 if level == 0 else 0.42), full, level + 1)
     slot = lambda row: sub(row) if row else pv.Box(0.5 * size, 0.6 * size, 0)
     if kind == "frac":
         return pv.fraction(slot(node[1]), slot(node[2]), size)
@@ -655,7 +645,7 @@ def _layout_struct(node, size, full, level):
         op = _EXACT_CHAR8[node[1]][2]
         lo = small(node[2]) if node[2] else None
         up = small(node[3]) if node[3] else None
-        return pv.hbox([pv.big_operator(op, lo, up, node[1] == "∫", size), pv.space(0.14 * size), sub(node[4])])
+        return pv.hbox([pv.big_operator(op, lo, up, node[1] == "∫", size), pv.space(0.12 * size), sub(node[4])])
     if kind == "lim":
         base = sub(node[1])
         lo = small(node[2]) if node[2] else None
@@ -673,7 +663,12 @@ def _layout_struct(node, size, full, level):
 
 def render_preview(row, font_pt):
     """Tra ve (wmf_bytes, rong_pt, cao_pt, phan_duoi_pt)."""
-    return pv.to_wmf(layout(row, float(font_pt), float(font_pt)))
+    s = float(font_pt)
+    box = layout(row, s, s)
+    # Khung dong toi thieu cua dong cong thuc MathType (khop 14pt, pos=-6)
+    box.a = max(box.a, 0.85 * s)
+    box.d = max(box.d, 0.19 * s)
+    return pv.to_wmf(box)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -681,10 +676,6 @@ def render_preview(row, font_pt):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _build_eqn_prefs(full_pt: int) -> bytes:
-    scr_pt = max(5, round(full_pt * 7 / 12))
-    sub_pt = max(4, round(full_pt * 5 / 12))
-    sym_pt = max(10, round(full_pt * 18 / 12))
-
     def enc_num(unit: int, digits: str) -> list[int]:
         arr = [unit]
         for ch in digits:
@@ -692,16 +683,16 @@ def _build_eqn_prefs(full_pt: int) -> bytes:
         arr.append(0x0F)
         return arr
 
+    # Ty le chuan lay nguyen tu MathType 7.4 (Full=pt, Sub=58%, Sub2=42%, Sym=150%, SubSym=100%)
     nibbles: list[int] = []
     nibbles += enc_num(2, str(full_pt))
-    nibbles += enc_num(2, str(scr_pt))
-    nibbles += enc_num(2, str(sub_pt))
-    nibbles += enc_num(2, str(sym_pt))
-    nibbles += enc_num(2, str(full_pt))
+    nibbles += enc_num(4, "58")
+    nibbles += enc_num(4, "42")
+    nibbles += enc_num(4, "150")
+    nibbles += enc_num(4, "100")
     nibbles += enc_num(4, "75")
     nibbles += enc_num(4, "150")
     nibbles += enc_num(2, "1")
-    # Dam bao byte-aligned truoc byte dem cua mang spacing (0x1E)
     if len(nibbles) % 2 == 1:
         nibbles.append(0x0F)
     nibbles += _STD_SPACING_NIBBLES
@@ -717,14 +708,17 @@ _LINE_NULL = b"\x01\x01"
 _SIZE = (b"\x0a", b"\x0b", b"\x0c")   # FULL, SUB, SUB2
 _SIZE_SYM = b"\x0d"
 
-_PREAMBLE_FONTS = (
+_PREAMBLE_FONTS_BASE = (
     b"\x13WinAllBasicCodePages\x00"
     b"\x11\x05Times New Roman\x00"      # font def 1
     b"\x11\x03Symbol\x00"               # font def 2
     b"\x11\x05Courier New\x00"          # font def 3
     b"\x11\x04MT Extra\x00"             # font def 4
+)
+_PREAMBLE_FONT_BB = (
     b"\x13EuclidMath2\x00"              # encoding 6
     b"\x11\x06Euclid Math Two\x00"      # font def 5
+    b"\x08\x05\x00"                     # FONT_STYLE_DEF 1 -> font 5
 )
 
 
@@ -860,9 +854,9 @@ def _emit(row, level):
 
 def encode_mtef(row, font_pt):
     header = bytes([0x05, 0x01, 0x00, 0x06, 0x00]) + b"DSMT6\x00" + b"\x01"
-    preamble = _PREAMBLE_FONTS + _build_eqn_prefs(font_pt) + _STD_STYLES
+    preamble = _PREAMBLE_FONTS_BASE + _build_eqn_prefs(font_pt) + _STD_STYLES
     if _has_bb(row):
-        preamble += b"\x08\x05\x00"
+        preamble += _PREAMBLE_FONT_BB
     return header + preamble + _SIZE[0] + _line(row, 0) + _END
 
 
@@ -888,8 +882,8 @@ _MT_CLSID = bytes([
     0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ])
 
-_STREAM_OLE = bytes.fromhex("01 00 00 02" + " 00" * 16)
-_STREAM_OBJINFO = bytes.fromhex("00 00 03 00 01 00")
+_STREAM_OLE = bytes.fromhex("01 00 00 02 08 00 00 00" + " 00" * 12)
+_STREAM_OBJINFO = bytes.fromhex("00 00 03 00 04 00")
 
 
 def _build_compobj() -> bytes:
