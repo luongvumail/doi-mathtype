@@ -1,4 +1,3 @@
-import importlib.metadata
 import io
 import math
 import posixpath
@@ -125,7 +124,6 @@ def _strip_forced_10pt(body: bytes) -> tuple[bytes, int]:
             out.append(tag)
             i += 1
         else:
-            # Gap byte khong nam trong bang an toan -> giu nguyen phan con lai
             out.extend(body[i:])
             break
     return bytes(out), removed
@@ -934,134 +932,7 @@ def postprocess_docx(
     return stats
 
 
-# ── Cac ham kiem tra & API chinh ──────────────────────────────────────────────
-def _inspect_media_header(name: str, data: bytes) -> dict:
-    info = {"file": name, "size_bytes": len(data), "head_hex": data[:32].hex(" ")}
-    low = name.lower()
-    if low.endswith(".wmf") and len(data) >= 22:
-        magic = struct.unpack_from("<I", data, 0)[0]
-        if magic == 0x9AC6CDD7:
-            left, top, right, bottom = struct.unpack_from("<4h", data, 6)
-            inch = struct.unpack_from("<H", data, 14)[0]
-            info["type"] = "placeable_wmf"
-            info["bbox"] = [left, top, right, bottom]
-            info["inch"] = inch
-            if inch:
-                info["width_pt"] = round((right - left) / inch * 72, 2)
-                info["height_pt"] = round((bottom - top) / inch * 72, 2)
-        else:
-            info["type"] = "raw_wmf_no_placeable_header"
-    elif low.endswith(".emf") and len(data) >= 48:
-        rec_type = struct.unpack_from("<I", data, 0)[0]
-        sig = data[40:44]
-        if rec_type == 1 and sig == b" EMF":
-            bounds = struct.unpack_from("<4i", data, 8)
-            frame = struct.unpack_from("<4i", data, 24)
-            info["type"] = "emf"
-            info["bounds_px"] = list(bounds)
-            info["frame_001mm"] = list(frame)
-            info["width_pt"] = round((frame[2] - frame[0]) / 2540 * 72, 2)
-            info["height_pt"] = round((frame[3] - frame[1]) / 2540 * 72, 2)
-    elif low.endswith(".png") and len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
-        w, h = struct.unpack_from(">II", data, 16)
-        info["type"] = "png"
-        info["width_px"] = w
-        info["height_px"] = h
-    return info
-
-
-def _extract_ole2_equation_native(data: bytes) -> dict:
-    info = {
-        "size_bytes": len(data),
-        "is_ole2": data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
-        "dir_names": [],
-        "eq_native_len": 0,
-        "eq_native_hex": "",
-    }
-    if not info["is_ole2"] or len(data) < 512:
-        return info
-    try:
-        u_sec_shift, u_mini_shift = struct.unpack_from("<HH", data, 30)
-        sec_size = 1 << u_sec_shift
-        mini_size = 1 << u_mini_shift
-        first_dir = struct.unpack_from("<I", data, 48)[0]
-        mini_cutoff = struct.unpack_from("<I", data, 56)[0]
-        first_minifat = struct.unpack_from("<I", data, 60)[0]
-        difat_ids = [s for s in struct.unpack_from("<109I", data, 76) if s < 0xFFFFFFFC]
-
-        def read_sec(sid: int) -> bytes:
-            off = (sid + 1) * sec_size
-            return data[off : off + sec_size]
-
-        fat = []
-        for s in difat_ids:
-            sec = read_sec(s)
-            if len(sec) >= 4:
-                fat.extend(struct.unpack_from(f"<{len(sec) // 4}I", sec, 0))
-
-        def read_chain(start: int, table: list, unit_read, limit: int = 0) -> bytes:
-            out = bytearray()
-            sid = start
-            seen = set()
-            max_len = limit if limit > 0 else 2_000_000
-            while sid < 0xFFFFFFFC and sid not in seen and len(out) < max_len:
-                seen.add(sid)
-                out.extend(unit_read(sid))
-                if sid >= len(table):
-                    break
-                sid = table[sid]
-            return bytes(out[:limit]) if limit > 0 else bytes(out)
-
-        dir_raw = read_chain(first_dir, fat, read_sec)
-        root_entry = None
-        entries = []
-        for i in range(0, len(dir_raw) - 127, 128):
-            rec = dir_raw[i : i + 128]
-            name_len = struct.unpack_from("<H", rec, 64)[0]
-            etype = rec[66]
-            if etype == 0 or name_len < 2 or name_len > 64:
-                continue
-            name = rec[: name_len - 2].decode("utf-16le", "replace")
-            start_s = struct.unpack_from("<I", rec, 116)[0]
-            s_size = (
-                struct.unpack_from("<Q", rec, 120)[0]
-                if sec_size == 4096
-                else struct.unpack_from("<I", rec, 120)[0]
-            )
-            entries.append((name, etype, start_s, s_size))
-            info["dir_names"].append(f"{name}({s_size})")
-            if etype == 5:
-                root_entry = (start_s, s_size)
-
-        minifat = []
-        ministream = b""
-        if first_minifat < 0xFFFFFFFC and root_entry and root_entry[1] > 0:
-            mf_raw = read_chain(first_minifat, fat, read_sec)
-            if len(mf_raw) >= 4:
-                minifat = list(struct.unpack_from(f"<{len(mf_raw) // 4}I", mf_raw, 0))
-            ministream = read_chain(root_entry[0], fat, read_sec, root_entry[1])
-
-        for name, etype, start_s, s_size in entries:
-            if etype == 2 and name.lower() == "equation native":
-                if s_size == 0:
-                    stream = b""
-                elif s_size < mini_cutoff and minifat and ministream:
-                    stream = read_chain(
-                        start_s,
-                        minifat,
-                        lambda msid: ministream[msid * mini_size : (msid + 1) * mini_size],
-                        s_size,
-                    )
-                else:
-                    stream = read_chain(start_s, fat, read_sec, s_size)
-                info["eq_native_len"] = len(stream)
-                info["eq_native_hex"] = stream[:700].hex(" ")
-                break
-    except Exception as exc:
-        info["ole_error"] = str(exc)
-    return info
-
-
+# ── API chinh ──────────────────────────────────────────────────────────────────
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
@@ -1224,70 +1095,6 @@ async def convert_file(
         return JSONResponse(status_code=500, content={"detail": f"Lỗi hệ thống: {exc}"})
 
 
-@app.get("/compare", response_class=HTMLResponse)
-def compare_page():
-    return r"""<!DOCTYPE html>
-<html lang="vi">
-<head><meta charset="UTF-8" /><title>Soi file MathType</title>
-<style>body{font-family:system-ui,sans-serif;max-width:780px;margin:30px auto;padding:16px;background:#f8fafc}
-.card{background:#fff;padding:24px;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
-button{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;margin:10px 8px 0 0}
-pre{background:#0f172a;color:#e2e8f0;padding:14px;border-radius:10px;overflow:auto;max-height:460px;white-space:pre-wrap;font-size:.78rem;margin-top:14px;display:none}</style>
-</head><body><div class="card"><h2>Kiểm tra cấu trúc file .docx</h2>
-<input type="file" id="f" accept=".docx" /><br />
-<button id="go">Phân tích</button><button id="dl" style="background:#334155;display:none">Tải .txt</button>
-<pre id="out"></pre></div><script>
-let last='';const out=document.getElementById('out'),dl=document.getElementById('dl');
-document.getElementById('go').onclick=async()=>{const f=document.getElementById('f').files[0];if(!f)return;
-out.style.display='block';out.textContent='Đang đọc...';dl.style.display='none';
-const fd=new FormData();fd.append('file',f);
-const r=await fetch('/api/compare',{method:'POST',body:fd});const t=await r.text();
-try{last=JSON.stringify(JSON.parse(t),null,2)}catch{last=t}
-out.textContent=last;dl.style.display='inline-block'};
-dl.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([last],{type:'text/plain'}));a.download='soi_file.txt';a.click()};
-</script></body></html>"""
+import compare_tool
 
-
-@app.post("/api/compare")
-async def compare_docx(file: UploadFile = File(...)):
-    raw = await file.read()
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File lớn hơn 15 MB.")
-    result = {"filename": file.filename, "objects": []}
-    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-        names = set(zf.namelist())
-        if "[Content_Types].xml" in names:
-            result["content_types"] = zf.read("[Content_Types].xml").decode("utf-8", "replace")[:2000]
-        rels_map = {}
-        if "word/_rels/document.xml.rels" in names:
-            rel_root = etree.fromstring(
-                zf.read("word/_rels/document.xml.rels"),
-                etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False),
-            )
-            for rel in rel_root:
-                if rel.tag.endswith("Relationship") and rel.get("Id") and rel.get("Target"):
-                    rels_map[rel.get("Id")] = _resolve_rel_target(rel.get("Target"))
-        if "word/document.xml" in names:
-            root = etree.fromstring(
-                zf.read("word/document.xml"),
-                etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False),
-            )
-            runs = [r for r in root.iter(f"{{{W_NS}}}r") if r.find(f".//{{{W_NS}}}object") is not None]
-            result["object_count"] = len(runs)
-            for idx, r in enumerate(runs[:6], start=1):
-                entry = {"index": idx, "run_xml": etree.tostring(r, encoding="unicode")[:1500]}
-                im = r.find(f".//{{{V_NS}}}imagedata")
-                if im is not None:
-                    ip = rels_map.get(im.get(f"{{{R_NS}}}id"), "")
-                    if ip in names:
-                        entry["media"] = _inspect_media_header(ip, zf.read(ip))
-                ole = r.find(f".//{{{O_NS}}}OLEObject")
-                if ole is not None:
-                    op = rels_map.get(ole.get(f"{{{R_NS}}}id"), "")
-                    if op in names:
-                        entry["ole"] = _extract_ole2_equation_native(zf.read(op))
-                result["objects"].append(entry)
-    return result
-
-    import compare_tool
-    compare_tool.register_compare_routes(app)
+compare_tool.register_compare_routes(app)
