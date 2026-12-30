@@ -61,8 +61,7 @@ _STD_STYLES = bytes.fromhex(
 )
 
 # Ky tu co ma 8-bit xac minh theo bang ma Symbol / MT Extra / MathType chuan
-_EXACT_CHAR8: dict[str, tuple[int, int, int]] = {
-    # Tu file std (MathType 7.4) - khop tung byte
+_EXACT_CHAR8: dict[str, tuple[int, int, int | None]] = {
     "=": (TF_SYMBOL, 0x003D, 0x3D),
     "+": (TF_SYMBOL, 0x002B, 0x2B),
     "-": (TF_SYMBOL, 0x2212, 0x2D),
@@ -85,14 +84,6 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int]] = {
     "Δ": (TF_UCGREEK, 0x0394, 0x44),
     "∆": (TF_UCGREEK, 0x0394, 0x44),
     "δ": (TF_LCGREEK, 0x03B4, 0x64),
-    # Khoang trang mong / rong trong cong thuc (MT Extra FFFD / 0x6E)
-    "\u2009": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    "\u2005": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    "\u2004": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    "\u2003": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    "\u2002": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    "\u200a": (TF_MTEXTRA, 0xFFFD, 0x6E),
-    # Bang Symbol Windows chuan cho cac ky hieu Toan THCS con lai
     "×": (TF_SYMBOL, 0x00D7, 0xB4),
     "÷": (TF_SYMBOL, 0x00F7, 0xB8),
     "≈": (TF_SYMBOL, 0x2248, 0xBB),
@@ -164,13 +155,9 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int]] = {
     "Τ": (TF_UCGREEK, 0x03A4, 0x54),
     "Υ": (TF_UCGREEK, 0x03A5, 0x55),
     "Φ": (TF_UCGREEK, 0x03A6, 0x46),
-    "Χ": (TF_UCGREEK, 0x03A7, 0x58),
+    "Χ": (TF_UCGREEK, 0x03A7, 0x43),
     "Ψ": (TF_UCGREEK, 0x03A8, 0x59),
     "Ω": (TF_UCGREEK, 0x03A9, 0x57),
-}
-
-# Ky hieu bo sung: (typeface, MTCode, ma font 8-bit)
-_EXACT_CHAR8.update({
     "∥": (TF_SYMBOL, 0x2225, None),
     "△": (TF_SYMBOL, 0x25B3, None),
     "∽": (TF_SYMBOL, 0x223D, None),
@@ -183,17 +170,19 @@ _EXACT_CHAR8.update({
     "∑": (TF_SYMBOL, 0x2211, 0xE5),
     "∏": (TF_SYMBOL, 0x220F, 0xD5),
     "∫": (TF_SYMBOL, 0x222B, 0xF2),
-})
+}
 
 _BB = {"ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℝ": "R", "ℂ": "C"}
 _KNOWN_FUNCS = (
     "arcsin", "arccos", "arctan", "cotg", "sin", "cos", "tan", "cot", "tg",
     "log", "ln", "lg", "lim", "max", "min", "exp", "det", "mod",
 )
+_VN_TEXT_WORDS = {"BCNN", "UCLN"}
 _ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅"}
 _SPACES = {" ", "\u00a0", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2009", "\u200a", "\u205f"}
 _SPACES |= {chr(c) for c in range(0x2000, 0x200B)} | {"\u3000"}
 _QUADS = {"\u2001", "\u2003", "\u3000"}
+_EN_SPACES = {"\u2000", "\u2002"}
 _INVISIBLE = {"\u200b", "\u2061", "\u2062", "\u2063", "\u2064", "&"}
 
 _BIN = set("+−±∓×÷⋅∩∪")
@@ -208,14 +197,28 @@ class Ch:
         self.ch, self.tf, self.mtcode, self.f8, self.style = ch, tf, mtcode, f8, style
 
 
+def _make_space(style: str) -> Ch:
+    """Dau cach sach dung Times New Roman (0x0020) de MathType khong bao gio hien dau ?."""
+    return Ch(" ", TF_TEXT, 0x0020, 0x20, style)
+
+
+def _is_greek(ch: str) -> bool:
+    return "\u0370" <= ch <= "\u03FF"
+
+
+def _has_vn_diacritic(word: str) -> bool:
+    return any(ord(c) > 127 and c.isalpha() and not _is_greek(c) and c not in _BB for c in word)
+
+
 def _classify(ch, mode):
     """mode: 'math' (nghieng), 'plain', 'bold', 'text', 'func', 'bb'."""
     if mode == "text":
         if ch in _SPACES:
-            ch = " "
-        return Ch(ch, TF_TEXT, 0x00A0 if ch == " " else ord(ch))
+            return _make_space("space_text")
+        f8 = ord(ch) if ord(ch) < 128 else None
+        return Ch(ch, TF_TEXT, ord(ch), f8)
     if ch in _SPACES:
-        return Ch(" ", TF_MTEXTRA, 0xFFFD, 0x6E)
+        return _make_space("space_math")
     ch = _ALIASES.get(ch, ch)
     if ch in _BB or (mode == "bb" and ch in "NZQRC"):
         letter = _BB.get(ch, ch)
@@ -245,19 +248,42 @@ def _chars(text, mode):
     text = "".join(unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF else c for c in text)
     out, i = [], 0
     while i < len(text):
-        if mode in ("math", "plain") and text[i].isascii() and text[i].isalpha():
+        ch = text[i]
+        if ch in _SPACES:
+            if mode == "text":
+                out.append(_make_space("space_text"))
+            elif ch in _QUADS:
+                out.extend(_make_space("space_keep") for _ in range(3))
+            elif ch in _EN_SPACES:
+                out.extend(_make_space("space_keep") for _ in range(2))
+            else:
+                out.append(_make_space("space_math"))
+            i += 1
+            continue
+
+        # Tu tieng Viet khong co the <m:nor/> (vd: voi, hoac, va, UCNL...) -> dung thang dong nhat
+        if mode in ("math", "plain") and ch.isalpha() and not _is_greek(ch) and ch not in _BB:
+            j = i
+            while j < len(text) and text[j].isalpha() and not _is_greek(text[j]) and text[j] not in _BB:
+                j += 1
+            word = text[i:j]
+            if _has_vn_diacritic(word) or word in _VN_TEXT_WORDS:
+                out.extend(_classify(c, "text") for c in word)
+                i = j
+                continue
             fn = next((f for f in _KNOWN_FUNCS if text.startswith(f, i)), None)
             if fn:
                 out.extend(_classify(c, "func") for c in fn)
                 i += len(fn)
                 continue
-        out.extend(_classify(text[i], mode) for _ in range(4 if text[i] in _QUADS and mode != "text" else 1))
+
+        out.append(_classify(ch, mode))
         i += 1
     return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 2. OMML -> CAY TRUNG GIAN
+# 2. OMML -> CAY TRUNG GIAN + DON KHOANG TRANG THUA
 #    Moi nut la Ch hoac tuple (loai, ...); mot "hang" la list cac nut.
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -278,16 +304,138 @@ def _on(value):
 
 def _arg(node, name):
     el = node.find(_m(name))
-    return parse_row(el) if el is not None else []
+    return _parse_row_raw(el) if el is not None else []
 
 
-def parse_row(node):
+def _parse_row_raw(node):
     row = []
     for child in node:
         if not isinstance(child.tag, str):
             continue
         row.extend(_parse_node(child))
     return row
+
+
+def _is_space(node) -> bool:
+    return isinstance(node, Ch) and node.ch == " "
+
+
+def _is_op(node) -> bool:
+    return isinstance(node, Ch) and node.tf != TF_TEXT and (node.ch in _BIN or node.ch in _REL)
+
+
+def _is_text_char(node) -> bool:
+    return isinstance(node, Ch) and node.tf == TF_TEXT and node.ch != " "
+
+
+def _clean_spaces(row):
+    """Loai bo khoang trang thua quanh toan tu/dau cau de MathType tu dan cach chuan."""
+    # 1. Don de quy trong cac nhanh con truoc
+    cleaned = []
+    for node in row:
+        if isinstance(node, Ch):
+            cleaned.append(node)
+        else:
+            kind = node[0]
+            if kind == "frac":
+                cleaned.append(("frac", _clean_spaces(node[1]), _clean_spaces(node[2])))
+            elif kind == "root":
+                cleaned.append(("root", _clean_spaces(node[1]), _clean_spaces(node[2]) if node[2] else None))
+            elif kind == "script":
+                cleaned.append((
+                    "script",
+                    _clean_spaces(node[1]) if node[1] else None,
+                    _clean_spaces(node[2]) if node[2] else None,
+                ))
+            elif kind == "fence":
+                cleaned.append(("fence", node[1], node[2], _clean_spaces(node[3])))
+            elif kind == "matrix":
+                cleaned.append(("matrix", [[_clean_spaces(c) for c in r] for r in node[1]], node[2]))
+            elif kind == "pile":
+                cleaned.append(("pile", [_clean_spaces(r) for r in node[1]]))
+            elif kind == "over":
+                cleaned.append(("over", node[1], _clean_spaces(node[2])))
+            elif kind == "big":
+                cleaned.append((
+                    "big", node[1],
+                    _clean_spaces(node[2]) if node[2] else None,
+                    _clean_spaces(node[3]) if node[3] else None,
+                    _clean_spaces(node[4]),
+                ))
+            elif kind == "lim":
+                cleaned.append((
+                    "lim",
+                    _clean_spaces(node[1]),
+                    _clean_spaces(node[2]) if node[2] else None,
+                    _clean_spaces(node[3]) if node[3] else None,
+                ))
+            else:
+                cleaned.append(node)
+
+    # 2. Cat khoang trang o dau va cuoi hang/o
+    while cleaned and _is_space(cleaned[0]):
+        cleaned.pop(0)
+    while cleaned and _is_space(cleaned[-1]):
+        cleaned.pop()
+
+    # 3. Loc cum khoang trang o giua hang
+    out = []
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        if not _is_space(cleaned[i]):
+            out.append(cleaned[i])
+            i += 1
+            continue
+
+        j = i
+        while j < n and _is_space(cleaned[j]):
+            j += 1
+        run = cleaned[i:j]
+        prev = out[-1] if out else None
+        nxt = cleaned[j] if j < n else None
+        i = j
+
+        has_keep = any(c.style == "space_keep" for c in run)
+        has_text = any(c.style == "space_text" for c in run)
+        explicit_gap = has_keep or len(run) >= 2
+
+        # Khoang trang ben trong hoac sat chu tieng Viet (vd: "voi a > 0") -> giu 1 dau cach sach
+        if has_text or _is_text_char(prev) or _is_text_char(nxt):
+            count = min(len(run), 3) if has_keep else 1
+            out.extend(_make_space("space_text") for _ in range(count))
+            continue
+
+        # Khong bao gio de dau cach gan truoc chi so tren/duoi
+        if isinstance(nxt, tuple) and nxt[0] == "script":
+            continue
+
+        # Khoang trang quanh toan tu (+, -, =, <=, =>, in...) -> MathType tu gian cach
+        if not has_keep and (_is_op(prev) or _is_op(nxt)):
+            continue
+
+        # Khoang trang sat ben trong ngoac hoac truoc dau phay/cham phay
+        if not explicit_gap:
+            if isinstance(prev, Ch) and prev.ch in "([{":
+                continue
+            if isinstance(nxt, Ch) and nxt.ch in ")]},;:.":
+                continue
+            # Sau dau phay/cham phay don (vd: "a, b") -> MathType tu them khoang cach
+            if isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch in ",;:":
+                continue
+            # Sau ten ham (vd: "sin x", "cos A") -> MathType tu them thin space
+            if isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch.isalpha():
+                continue
+
+        # Con lai la khoang trang co chu y (vd: tach 2 cong thuc hoac truoc dieu kien "(a != 0)")
+        count = min(len(run), 3) if explicit_gap else 1
+        out.extend(_make_space("space_keep") for _ in range(count))
+
+    return out
+
+
+def parse_row(node):
+    return _clean_spaces(_parse_row_raw(node))
 
 
 _ACCENTS = {
@@ -297,14 +445,12 @@ _ACCENTS = {
     "\u0303": "tilde", "~": "tilde",
     "\u0311": "arc", "\u23dc": "arc", "⌒": "arc", "⌢": "arc", "\u0361": "arc",
 }
-_BIGOPS = "∫∑∏⋃⋂"
 
 
 def _parse_node(node):
     ns, local = etree.QName(node).namespace, etree.QName(node).localname
     if ns != M_NS:
-        # w:ins, w:hyperlink, w:smartTag... boc ben trong cong thuc
-        return [] if local in ("rPr", "del", "moveFrom") else parse_row(node)
+        return [] if local in ("rPr", "del", "moveFrom") else _parse_row_raw(node)
     if local.endswith("Pr") or local == "phant":
         return []
     if local == "r":
@@ -339,7 +485,6 @@ def _parse_node(node):
         base = _arg(node, "e")
         sub = _arg(node, "sub") if local != "sSup" else None
         sup = _arg(node, "sup") if local != "sSub" else None
-        # 90^∘ : MathType viet do bang ky tu ° tren dong, khong dat thanh so mu
         if local == "sSup" and len(sup) == 1 and isinstance(sup[0], Ch) and sup[0].ch == "°":
             return base + sup
         script = ("script", sub or None, sup or None)
@@ -352,18 +497,18 @@ def _parse_node(node):
         for i, e in enumerate(node.findall(_m("e"))):
             if i and sep:
                 body += _chars(sep, "plain")
-            body += parse_row(e)
+            body += _parse_row_raw(e)
         return [("fence", beg, end, body)]
     if local == "m":
         aligns = []
         for mc in node.findall(f"{_m('mPr')}/{_m('mcs')}/{_m('mc')}"):
             count = int(_prop(mc, "mcPr", "count", "1") or 1)
             aligns += [_prop(mc, "mcPr", "mcJc", "center")] * count
-        rows = [[parse_row(e) for e in mr.findall(_m("e"))] for mr in node.findall(_m("mr"))]
+        rows = [[_parse_row_raw(e) for e in mr.findall(_m("e"))] for mr in node.findall(_m("mr"))]
         rows = [r for r in rows if r]
         return [("matrix", rows, aligns or ["center"] * max(len(r) for r in rows))] if rows else []
     if local == "eqArr":
-        rows = [parse_row(e) for e in node.findall(_m("e"))]
+        rows = [_parse_row_raw(e) for e in node.findall(_m("e"))]
         return [("pile", rows)] if rows else []
     if local == "func":
         name = _arg(node, "fName")
@@ -393,19 +538,19 @@ def _parse_node(node):
         if kind is None:
             raise ValueError("chua ho tro ngoac nhom ngang")
         return [("over", kind, _arg(node, "e"))]
-    return parse_row(node)
+    return _parse_row_raw(node)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 3. CAY -> ANH XEM TRUOC (WMF)
+# 3. CAY -> ANH XEM TRUOC (WMF) — DAN TRANG THOANG CHUAN MATHTYPE
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _symbol_box(c, size):
+    if c.ch == " ":
+        return pv.space(0.28 * size)
     if c.style == "bb":
         return pv.double_struck(c.ch, size)
     if c.tf == TF_MTEXTRA:
-        if c.mtcode == 0xFFFD:
-            return pv.space(0.22 * size)
         drawn = pv.drawn_symbol(c.ch, size)
         return drawn or pv.glyph("X", c.f8, size)
     if c.tf in (TF_SYMBOL, TF_LCGREEK, TF_UCGREEK):
@@ -421,35 +566,69 @@ def _symbol_box(c, size):
 
 def layout(row, size, full, level=0):
     boxes = []
-    prev = None          # ky tu / nut dung truoc, de phan biet dau tru mot ngoi
+    prev = None
     for node in row:
         if isinstance(node, Ch):
             box = _symbol_box(node, size)
-            if level == 0 and node.tf != TF_TEXT and (node.ch in _REL or node.ch in _BIN):
+            if node.tf != TF_TEXT and (node.ch in _REL or node.ch in _BIN):
                 unary = node.ch in "+−±∓" and (
-                    prev is None or (isinstance(prev, Ch) and (prev.ch in _REL or prev.ch in _BIN or prev.ch in "([{,;:")))
+                    prev is None
+                    or (isinstance(prev, Ch) and (prev.ch in _REL or prev.ch in _BIN or prev.ch in "([{,;: "))
+                )
                 if not unary:
-                    gap = (0.24 if node.ch in _REL else 0.18) * size
+                    if level == 0:
+                        if node.ch in _REL:
+                            gap = 0.30 * size
+                        elif node.ch == "⋅":
+                            gap = 0.18 * size
+                        else:
+                            gap = 0.23 * size
+                    else:
+                        gap = (0.10 if node.ch in _REL else 0.08) * size
                     boxes += [pv.space(gap), box, pv.space(gap)]
                     prev = node
                     continue
+
             if node.tf == TF_FUNCTION and node.ch in ",;" and level == 0:
-                boxes += [box, pv.space(0.16 * size)]
-            else:
-                if node.tf == TF_FUNCTION and node.ch.isalpha():
-                    if isinstance(prev, Ch) and prev.tf != TF_FUNCTION:
-                        boxes.append(pv.space(0.12 * size))
-                elif isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch.isalpha():
-                    boxes.append(pv.space(0.14 * size))
-                boxes.append(box)
+                boxes += [box, pv.space(0.22 * size)]
+                prev = node
+                continue
+
+            if node.tf == TF_FUNCTION and node.ch == ":" and level == 0:
+                boxes += [pv.space(0.14 * size), box, pv.space(0.22 * size)]
+                prev = node
+                continue
+
+            # Khoang tho chuan MathType giua ham, so, bien nghieng, ngoac
+            if node.ch != " " and isinstance(prev, Ch) and prev.ch != " ":
+                if node.tf == TF_FUNCTION and node.ch.isalpha() and prev.tf != TF_FUNCTION:
+                    boxes.append(pv.space(0.15 * size))
+                elif prev.tf == TF_FUNCTION and prev.ch.isalpha() and node.tf != TF_FUNCTION:
+                    if node.ch not in "([":
+                        boxes.append(pv.space(0.16 * size))
+                elif prev.tf == TF_NUMBER and node.tf in (TF_VARIABLE, TF_LCGREEK, TF_UCGREEK):
+                    boxes.append(pv.space(0.045 * size))
+                elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node.tf in (TF_VARIABLE, TF_LCGREEK):
+                    boxes.append(pv.space(0.035 * size))
+                elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node.ch in ")]}|":
+                    boxes.append(pv.space(0.06 * size))
+
+            boxes.append(box)
         elif node[0] == "script":
-            # chi so gan vao hop dung ngay truoc no
             base = boxes.pop() if boxes else pv.Box()
+            italic_base = isinstance(prev, Ch) and prev.tf in (TF_VARIABLE, TF_LCGREEK)
             small = full * (7 / 12 if level == 0 else 5 / 12)
             sub = layout(node[1], small, full, level + 1) if node[1] else None
             sup = layout(node[2], small, full, level + 1) if node[2] else None
-            boxes.append(pv.scripts(base, sub, sup, size))
+            boxes.append(pv.scripts(base, sub, sup, size, italic_base=italic_base))
         else:
+            # Khoang tho truoc cau truc (phan so, can, mu goc, ngoac)
+            if isinstance(prev, Ch) and prev.ch != " ":
+                if prev.tf == TF_FUNCTION and prev.ch.isalpha():
+                    if not (node[0] == "fence" and node[1] == "("):
+                        boxes.append(pv.space(0.16 * size))
+                elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node[0] in ("frac", "root", "fence", "over"):
+                    boxes.append(pv.space(0.045 * size))
             boxes.append(_layout_struct(node, size, full, level))
         prev = node
     return pv.hbox(boxes)
@@ -476,7 +655,7 @@ def _layout_struct(node, size, full, level):
         op = _EXACT_CHAR8[node[1]][2]
         lo = small(node[2]) if node[2] else None
         up = small(node[3]) if node[3] else None
-        return pv.hbox([pv.big_operator(op, lo, up, node[1] == "∫", size), pv.space(0.1 * size), sub(node[4])])
+        return pv.hbox([pv.big_operator(op, lo, up, node[1] == "∫", size), pv.space(0.14 * size), sub(node[4])])
     if kind == "lim":
         base = sub(node[1])
         lo = small(node[2]) if node[2] else None
@@ -485,9 +664,9 @@ def _layout_struct(node, size, full, level):
         out = pv.Box(w)
         out.put(base, (w - base.w) / 2, 0)
         if lo:
-            out.put(lo, (w - lo.w) / 2, base.d + 0.05 * size + lo.a)
+            out.put(lo, (w - lo.w) / 2, base.d + 0.08 * size + lo.a)
         if up:
-            out.put(up, (w - up.w) / 2, -base.a - 0.05 * size - up.d)
+            out.put(up, (w - up.w) / 2, -base.a - 0.08 * size - up.d)
         return out
     raise ValueError(f"nut khong ho tro: {kind}")
 
@@ -522,6 +701,9 @@ def _build_eqn_prefs(full_pt: int) -> bytes:
     nibbles += enc_num(4, "75")
     nibbles += enc_num(4, "150")
     nibbles += enc_num(2, "1")
+    # Dam bao byte-aligned truoc byte dem cua mang spacing (0x1E)
+    if len(nibbles) % 2 == 1:
+        nibbles.append(0x0F)
     nibbles += _STD_SPACING_NIBBLES
     if len(nibbles) % 2 == 1:
         nibbles.append(0x0F)
@@ -548,7 +730,6 @@ _PREAMBLE_FONTS = (
 
 def _char(c):
     if c.style == "bb":
-        # typeface am = tham chieu FONT_STYLE_DEF thu nhat
         return struct.pack("<BBBHB", 0x02, 0x04, 0x7F, c.mtcode, c.f8)
     tf = c.tf + 128
     if c.f8 is None:
@@ -572,7 +753,6 @@ def _fence_char(ch, mtcode):
     return struct.pack("<BBBH", 0x02, 0x00, 22 + 128, mtcode)
 
 
-# ky tu mo: (selector, ma ngoac trai, ma ngoac phai)
 _FENCES = {
     ("⟨", "⟩"): (0, 0x2329, 0x232A),
     ("(", ")"): (1, 0x0028, 0x0029),
@@ -584,7 +764,6 @@ _FENCES = {
     ("⌈", "⌉"): (7, 0x2308, 0x2309),
 }
 
-# loai: (selector, variation, MTCode cua dau)
 _OVER = {
     "bar": (13, 0, None),
     "under": (12, 0, None),
@@ -629,7 +808,6 @@ def _emit(row, level):
                     out += _fence_char(end, right)
                 out += _END
             elif beg + end in ("(]", "[)", "[[", "]]", "]["):
-                # khoang / doan nua mo
                 code = {"(": 0, ")": 1, "[": 2, "]": 3}
                 out += _tmpl(9, code[beg] | (code[end] << 4)) + _line(body, level)
                 out += _fence_char(beg, ord(beg)) + _fence_char(end, ord(end)) + _END
@@ -650,7 +828,7 @@ def _emit(row, level):
                     out += _line(r[i] if i < len(r) else [], level)
             out += _END
         elif kind == "pile":
-            out += bytes([0x04, 0x00, 0x01, 0x01])      # PILE canh trai
+            out += bytes([0x04, 0x00, 0x01, 0x01])
             for r in node[1]:
                 out += _line(r, level)
             out += _END
@@ -685,7 +863,6 @@ def encode_mtef(row, font_pt):
     preamble = _PREAMBLE_FONTS + _build_eqn_prefs(font_pt) + _STD_STYLES
     if _has_bb(row):
         preamble += b"\x08\x05\x00"
-    # ... SIZE FULL, LINE, noi dung, END (dong), END (MTEF)
     return header + preamble + _SIZE[0] + _line(row, 0) + _END
 
 
@@ -706,14 +883,11 @@ _FREESECT = 0xFFFFFFFF
 _ENDOFCHAIN = 0xFFFFFFFE
 _FATSECT = 0xFFFFFFFD
 
-# CLSID cua MathType: {0002CE03-...}. LUU Y: {0002CE02-...} la Microsoft Equation 3.0,
-# dung nham se lam Word bao loi "Equation 3.0" khi mo cong thuc.
 _MT_CLSID = bytes([
     0x03, 0xCE, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
     0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ])
 
-# Noi dung hai stream nay doi chieu tu file MathType that
 _STREAM_OLE = bytes.fromhex("01 00 00 02" + " 00" * 16)
 _STREAM_OBJINFO = bytes.fromhex("00 00 03 00 01 00")
 
@@ -794,7 +968,7 @@ def make_mathtype_ole(mtef_bytes: bytes) -> bytes:
     ministream_bytes = _pad(bytes(ministream), sec_size)
     eq_reg_bytes = b"" if use_mini_for_eq else _pad(eq_native, sec_size)
 
-    n_dir_secs = 2  # 5 entries -> 2 sectors of 4 entries each
+    n_dir_secs = 2
     n_minifat_secs = len(minifat_bytes) // sec_size
     n_ministream_secs = len(ministream_bytes) // sec_size
     n_eq_reg_secs = len(eq_reg_bytes) // sec_size
@@ -807,7 +981,6 @@ def make_mathtype_ole(mtef_bytes: bytes) -> bytes:
             break
         n_fat_secs = needed
 
-    total_secs = n_fat_secs + n_non_fat
     fat = [_FREESECT] * (n_fat_secs * 128)
     for i in range(n_fat_secs):
         fat[i] = _FATSECT
@@ -828,8 +1001,6 @@ def make_mathtype_ole(mtef_bytes: bytes) -> bytes:
     if not use_mini_for_eq:
         cursor = alloc_chain(cursor, n_eq_reg_secs)
 
-    # Sap xep BST theo [MS-CFB]: len(name), sau do ma ky tu
-    # "\x01Ole" (4) < "\x01CompObj" (8) < "\x03ObjInfo" (8) < "Equation Native" (15)
     e0 = _dir_entry("Root Entry", 5, 1, _FREESECT, _FREESECT, 2, ministream_start, len(ministream), _MT_CLSID)
     e1 = _dir_entry("\x01Ole", 2, 1, _FREESECT, _FREESECT, _FREESECT, mini_starts["ole"], len(_STREAM_OLE))
     e2 = _dir_entry("\x01CompObj", 2, 1, 1, 3, _FREESECT, mini_starts["compobj"], len(_STREAM_COMPOBJ))
@@ -881,8 +1052,6 @@ def _in_fallback(elem):
     return any(a.tag == f"{{{MC_NS}}}Fallback" for a in elem.iterancestors())
 
 
-# Khai bao chuan cua Word cho khung anh. Duong vien "path" tham chieu @4..@11, nen
-# THIEU v:formulas thi Word cat anh thanh khung rong (cong thuc bien mat).
 _SHAPETYPE_XML = (
     f'<v:shapetype xmlns:v="{V_NS}" xmlns:o="{O_NS}" id="_x0000_t75" coordsize="21600,21600" '
     'o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">'
@@ -977,7 +1146,7 @@ def convert_docx(input_path: Path, output_path: Path, font_pt: int = 12) -> dict
             used_shape_ids.update(int(n) for n in re.findall(rb"_x0000_[is](\d+)", data))
     seq = max(used_shape_ids | {1024})
     file_idx = 0
-    cache = {}          # cong thuc giong nhau dung chung 1 file OLE + 1 anh
+    cache = {}
 
     def next_free(pattern):
         nonlocal file_idx
@@ -1048,12 +1217,11 @@ def convert_docx(input_path: Path, output_path: Path, font_pt: int = 12) -> dict
                 _replace(om, [run])
                 stats["mt_added"] += 1
                 changed = True
-            except Exception as exc:          # giu nguyen cong thuc Word neu khong chuyen duoc
+            except Exception as exc:
                 stats["errors"] += 1
                 if len(stats["messages"]) < 10:
                     stats["messages"].append(f"cong thuc {stats['omml_before']}: {exc}")
 
-        # go lop m:oMathPara nhung giu lai moi cong thuc / run ben trong
         for para_node, jc in display_paras:
             if any(True for _ in para_node.iter(_m("oMath"))):
                 continue

@@ -80,9 +80,6 @@ def stroke(points, width):
 
 
 # ── Ky tu ────────────────────────────────────────────────────────────────────
-_VN_BASE = "ÂâĂăÊêÔôƠơƯưĐđ"
-
-
 def _cp1258(ch):
     """Tra ve byte cp1258 cua mot ky tu tieng Viet (dang to hop dau), hoac None."""
     try:
@@ -130,21 +127,21 @@ def drawn_symbol(ch, size):
     """Ky hieu khong co trong font Symbol: ve truc tiep bang vector."""
     lw = 0.055 * size
     if ch == "∥":
-        b = Box(0.46 * size, 0.70 * size, 0.04 * size)
-        for x in (0.15, 0.31):
+        b = Box(0.48 * size, 0.70 * size, 0.04 * size)
+        for x in (0.16, 0.32):
             b.ops += stroke([(x * size, -0.68 * size), (x * size, 0.02 * size)], lw)
     elif ch == "△":
-        b = Box(0.76 * size, 0.68 * size, 0)
-        b.ops += stroke([(0.06 * size, -0.02 * size), (0.38 * size, -0.64 * size),
-                         (0.70 * size, -0.02 * size), (0.06 * size, -0.02 * size)], lw)
+        b = Box(0.78 * size, 0.68 * size, 0)
+        b.ops += stroke([(0.07 * size, -0.02 * size), (0.39 * size, -0.64 * size),
+                         (0.71 * size, -0.02 * size), (0.07 * size, -0.02 * size)], lw)
     elif ch == "⋮":
-        b = Box(0.30 * size, 0.66 * size, 0)
+        b = Box(0.32 * size, 0.66 * size, 0)
         for y in (0.08, 0.32, 0.56):
             r = 0.05 * size
-            b.ops.append(rect(0.15 * size - r, -y * size - r, 0.15 * size + r, -y * size + r))
+            b.ops.append(rect(0.16 * size - r, -y * size - r, 0.16 * size + r, -y * size + r))
     elif ch == "∽":
-        b = Box(0.66 * size, 0.45 * size, 0)
-        pts = [((0.07 + 0.52 * k / 16) * size, -(AXIS + 0.09 * math.sin(2 * math.pi * k / 16)) * size)
+        b = Box(0.68 * size, 0.45 * size, 0)
+        pts = [((0.08 + 0.52 * k / 16) * size, -(AXIS + 0.09 * math.sin(2 * math.pi * k / 16)) * size)
                for k in range(17)]
         b.ops += stroke(pts, lw)
     else:
@@ -166,60 +163,66 @@ def double_struck(letter, size):
 # ── Cau truc ─────────────────────────────────────────────────────────────────
 def fraction(num, den, size):
     lw = 0.045 * size
-    pad = 0.11 * size
+    pad = 0.16 * size
+    outer = 0.10 * size
     inner = max(num.w, den.w) + 2 * pad
     b = Box()
     axis = -AXIS * size
-    b.ops.append(rect(0.04 * size, axis - lw / 2, 0.04 * size + inner, axis + lw / 2))
-    b.put(num, 0.04 * size + (inner - num.w) / 2, axis - lw / 2 - 0.10 * size - num.d)
-    b.put(den, 0.04 * size + (inner - den.w) / 2, axis + lw / 2 + 0.07 * size + den.a)
-    b.w = inner + 0.08 * size
+    b.ops.append(rect(outer, axis - lw / 2, outer + inner, axis + lw / 2))
+    b.put(num, outer + (inner - num.w) / 2, axis - lw / 2 - 0.16 * size - num.d)
+    b.put(den, outer + (inner - den.w) / 2, axis + lw / 2 + 0.15 * size + den.a)
+    b.w = inner + 2 * outer
     return b
 
 
 def root(rad, index, size):
     lw = 0.045 * size
-    top = -(max(rad.a, 0.68 * size) + 0.14 * size)
-    bot = max(rad.d, 0.02 * size) + 0.04 * size
+    top = -(max(rad.a, 0.70 * size) + 0.18 * size)
+    bot = max(rad.d, 0.04 * size) + 0.06 * size
     h = bot - top
-    hook = 0.52 * size
+    hook = 0.56 * size
     x0 = 0.0
     if index is not None:
-        x0 = max(0.0, index.w - 0.28 * size)
+        x0 = max(0.0, index.w - 0.30 * size)
     b = Box()
-    y_tick = bot - min(h * 0.48, 0.55 * size)
-    b.ops += stroke([(x0 + 0.04 * size, y_tick + 0.06 * size), (x0 + 0.14 * size, y_tick)], lw)
-    b.ops += stroke([(x0 + 0.14 * size, y_tick), (x0 + 0.29 * size, bot - lw)], lw * 2.0)
-    b.ops += stroke([(x0 + 0.29 * size, bot - lw), (x0 + hook, top + lw / 2)], lw)
-    b.ops.append(rect(x0 + hook - lw / 2, top, x0 + hook + rad.w + 0.14 * size, top + lw))
+    y_tick = bot - min(h * 0.48, 0.56 * size)
+    b.ops += stroke([(x0 + 0.04 * size, y_tick + 0.06 * size), (x0 + 0.15 * size, y_tick)], lw)
+    b.ops += stroke([(x0 + 0.15 * size, y_tick), (x0 + 0.31 * size, bot - lw)], lw * 2.0)
+    b.ops += stroke([(x0 + 0.31 * size, bot - lw), (x0 + hook, top + lw / 2)], lw)
+    bar_end = x0 + hook + 0.12 * size + rad.w + 0.14 * size
+    b.ops.append(rect(x0 + hook - lw / 2, top, bar_end, top + lw))
     b.a, b.d = -top, bot
-    b.put(rad, x0 + hook + 0.07 * size, 0)
+    b.put(rad, x0 + hook + 0.12 * size, 0)
     if index is not None:
-        b.put(index, x0 + 0.28 * size - index.w, y_tick - 0.08 * size - index.d)
-    b.w = x0 + hook + rad.w + 0.18 * size
+        b.put(index, x0 + 0.30 * size - index.w, y_tick - 0.10 * size - index.d)
+    b.w = bar_end + 0.10 * size
     return b
 
 
-def scripts(base, sub, sup, size):
+def scripts(base, sub, sup, size, italic_base=False):
     """base co the rong; tra ve hop gom ca base va chi so."""
     b = Box()
     b.put(base, 0, 0)
-    x = base.w + 0.03 * size
+    x_sup = base.w + (0.09 if italic_base else 0.05) * size
+    x_sub = base.w + (0.03 if italic_base else 0.05) * size
     tall = base.a > 0.85 * size
     deep = base.d > 0.35 * size
-    y_sup = -max(0.43 * size, base.a - 0.30 * size if tall else 0)
-    y_sub = max(0.18 * size, base.d - 0.05 * size if deep else 0)
+    y_sup = -max(0.45 * size, base.a - 0.28 * size if tall else 0)
+    y_sub = max(0.25 * size, base.d - 0.02 * size if deep else 0)
     if sup is not None and sub is not None:
         gap = (y_sub - sub.a) - (y_sup + sup.d)
-        need = 0.08 * size
+        need = 0.10 * size
         if gap < need:
             y_sub += (need - gap) / 2
             y_sup -= (need - gap) / 2
+    right = base.w
     if sup is not None:
-        b.put(sup, x, y_sup)
+        b.put(sup, x_sup, y_sup)
+        right = max(right, x_sup + sup.w)
     if sub is not None:
-        b.put(sub, x, y_sub)
-    b.w = x + max(sup.w if sup else 0, sub.w if sub else 0) + 0.02 * size
+        b.put(sub, x_sub, y_sub)
+        right = max(right, x_sub + sub.w)
+    b.w = right + 0.06 * size
     return b
 
 
@@ -232,11 +235,10 @@ def _delim(ch, top, bot, size):
     lw = 0.055 * size
     mid = (top + bot) / 2
     if ch in "()":
-        w = min(0.45 * size, 0.24 * size + 0.05 * h)
+        w = min(0.46 * size, 0.25 * size + 0.05 * h)
         sign = 1 if ch == "(" else -1
         x0 = w * (0.82 if ch == "(" else 0.18)
         depth = w * 0.64
-        # hai duong cong tao net day o giua, thon o hai dau
         outer = _curve(20, lambda t: x0 - sign * depth * math.sin(math.pi * t) ** 0.7,
                        lambda t: top + h * t)
         inner = _curve(20, lambda t: x0 - sign * (depth - lw * 1.6) * math.sin(math.pi * t) ** 0.7
@@ -258,7 +260,7 @@ def _delim(ch, top, bot, size):
         w = (0.28 if ch == "|" else 0.36) * size
         return Box(w, -top, bot, [rect(x * size - lw / 2, top, x * size + lw / 2, bot) for x in xs])
     if ch in "{}":
-        w = 0.42 * size
+        w = 0.44 * size
         r = min(w * 0.45, h / 4)
         xm, xe, xt = 0.52 * w, 0.90 * w, 0.14 * w
         if ch == "}":
@@ -279,24 +281,21 @@ def _delim(ch, top, bot, size):
 
 def fenced(body, beg, end, size):
     axis = -AXIS * size
-    half = max(body.a + axis, body.d - axis, 0.52 * size)
-    tall = body.a > 0.95 * size or body.d > 0.40 * size
+    half = max(body.a + axis, body.d - axis, 0.54 * size)
+    tall = body.a > 0.92 * size or body.d > 0.38 * size
     if tall:
-        top, bot = axis - half - 0.05 * size, axis + half + 0.05 * size
+        top, bot = axis - half - 0.07 * size, axis + half + 0.07 * size
     else:
-        top, bot = -0.74 * size, 0.22 * size
+        top, bot = -0.76 * size, 0.24 * size
+    low = {"(": 0x28, ")": 0x29, "[": 0x5B, "]": 0x5D, "|": 0x7C}
     parts = []
-    for i, ch in enumerate((beg, end)):
-        if i == 1:
-            parts.append(body)
-        if not ch:
-            continue
-        # ngoac thap dung glyph that cua font Symbol de giong MathType
-        low = {"(": 0x28, ")": 0x29, "[": 0x5B, "]": 0x5D, "|": 0x7C}
-        if not tall and ch in low:
-            parts.append(glyph("S", low[ch], size))
-        else:
-            parts.append(_delim(ch, top, bot, size))
+    if beg:
+        parts.append(glyph("S", low[beg], size) if (not tall and beg in low) else _delim(beg, top, bot, size))
+        parts.append(space((0.12 if beg in "{[" and not end else 0.06) * size))
+    parts.append(body)
+    if end:
+        parts.append(space(0.06 * size))
+        parts.append(glyph("S", low[end], size) if (not tall and end in low) else _delim(end, top, bot, size))
     return hbox(parts)
 
 
@@ -306,9 +305,9 @@ def over_mark(body, kind, size):
     w = max(body.w, 0.45 * size)
     b = Box(w)
     b.put(body, (w - body.w) / 2, 0)
-    top = -max(body.a, 0.45 * size) - 0.08 * size
+    top = -max(body.a, 0.48 * size) - 0.10 * size
     if kind == "under":
-        y = body.d + 0.08 * size
+        y = body.d + 0.10 * size
         b.ops.append(rect(0, y, w, y + lw))
         b.d = y + lw
         return b
@@ -316,7 +315,7 @@ def over_mark(body, kind, size):
         b.ops.append(rect(0.02 * size, top - lw, w, top))
         b.a = -top + lw
         return b
-    rise = 0.20 * size
+    rise = 0.21 * size
     if kind == "hat":
         pts = [(0.03 * w, top), (0.5 * w, top - rise), (0.97 * w, top)]
     elif kind == "arc":
@@ -336,11 +335,11 @@ def grid(rows, aligns, size):
     """Ma tran / he phuong trinh. rows: list[list[Box]]."""
     ncols = max(len(r) for r in rows)
     widths = [max((r[c].w for r in rows if c < len(r)), default=0) for c in range(ncols)]
-    heights = [(max([x.a for x in r] + [0.70 * size]), max([x.d for x in r] + [0.22 * size])) for r in rows]
+    heights = [(max([x.a for x in r] + [0.72 * size]), max([x.d for x in r] + [0.24 * size])) for r in rows]
     ys, y = [], 0.0
     for i, (a, d) in enumerate(heights):
         if i:
-            y += max(1.45 * size, heights[i - 1][1] + a + 0.22 * size)
+            y += max(1.58 * size, heights[i - 1][1] + a + 0.36 * size)
         ys.append(y)
     shift = -AXIS * size - (ys[-1] + heights[-1][1] - heights[0][0]) / 2
     out = Box()
@@ -350,7 +349,7 @@ def grid(rows, aligns, size):
             if c < len(row):
                 k = {"left": 0.0, "right": 1.0}.get(aligns[c] if c < len(aligns) else "left", 0.5)
                 out.put(row[c], x + (widths[c] - row[c].w) * k, ys[r] + shift)
-        x += widths[c] + (0.8 * size if c < ncols - 1 else 0)
+        x += widths[c] + (1.00 * size if c < ncols - 1 else 0)
     out.w = x
     out.a = max(out.a, heights[0][0] - shift)
     out.d = max(out.d, ys[-1] + heights[-1][1] + shift)
@@ -368,9 +367,9 @@ def big_operator(code, lower, upper, is_integral, size):
     b = Box(w)
     b.put(g, (w - g.w) / 2, 0)
     if upper:
-        b.put(upper, (w - upper.w) / 2, -g.a - 0.14 * size - upper.d)
+        b.put(upper, (w - upper.w) / 2, -g.a - 0.16 * size - upper.d)
     if lower:
-        b.put(lower, (w - lower.w) / 2, g.d + 0.10 * size + lower.a)
+        b.put(lower, (w - lower.w) / 2, g.d + 0.12 * size + lower.a)
     return b
 
 
@@ -383,15 +382,15 @@ def _rec(func, payload=b""):
 
 def to_wmf(box):
     """Tra ve (bytes, rong_pt, cao_pt, phan_duoi_duong_co_so_pt)."""
-    pad = 0.6
-    asc, desc = box.a + pad, box.d + pad
-    width, height = box.w + 2 * pad, asc + desc
+    pad_x, pad_y = 1.8, 1.0
+    asc, desc = box.a + pad_y, box.d + pad_y
+    width, height = box.w + 2 * pad_x, asc + desc
     scale = UNITS_PER_PT
     while max(width, height) * scale > 32000 and scale > 1:
         scale //= 2
     u = lambda v: int(round(v * scale))
     W, H = max(1, u(width)), max(1, u(height))
-    X = lambda x: u(x + pad)
+    X = lambda x: u(x + pad_x)
     Y = lambda y: u(y + asc)
 
     recs = [
@@ -424,7 +423,7 @@ def to_wmf(box):
         if current != fonts[key]:
             current = fonts[key]
             recs.append(_rec(0x012D, struct.pack("<H", current)))
-        dx = [u(adv)] + [0] * (len(raw) - 1)   # dau tieng Viet to hop: khong tien
+        dx = [u(adv)] + [0] * (len(raw) - 1)
         body = struct.pack("<hhhH", Y(y), X(x), len(raw), 0) + raw + (b"\x00" if len(raw) % 2 else b"")
         recs.append(_rec(0x0A32, body + struct.pack(f"<{len(dx)}h", *dx)))
     recs.append(_rec(0x0000))
