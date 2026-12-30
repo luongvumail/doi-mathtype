@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chuyển công thức Word sang MathType</title>
+  <title>Chuyển công thức Word sang MathType chuẩn</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f1f5f9; color: #0f172a; padding: 16px; }
@@ -17,7 +17,9 @@
     .dropzone.drag { border-color: #2563eb; background: #eff6ff; }
     .dropzone input { display: none; }
     .file-info { margin-top: 12px; font-size: .9rem; color: #1d4ed8; font-weight: 600; word-break: break-word; }
-    .opts { margin-top: 14px; display: grid; gap: 8px; font-size: .89rem; color: #334155; }
+    .row { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .9rem; color: #1e293b; }
+    select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .9rem; background: #fff; color: #0f172a; }
+    .opts { margin-top: 12px; display: grid; gap: 8px; font-size: .89rem; color: #334155; }
     .opts label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; line-height: 1.35; }
     button {
       width: 100%; margin-top: 16px; padding: 13px 16px; border: 0; border-radius: 12px;
@@ -25,24 +27,16 @@
     }
     button:hover:not(:disabled) { background: #1d4ed8; }
     button:disabled { background: #94a3b8; cursor: not-allowed; }
-    .btn-secondary {
-      background: #e2e8f0; color: #0f172a; font-size: .88rem; padding: 10px 12px; margin-top: 12px;
-    }
-    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
-    .status { margin-top: 14px; font-size: .92rem; line-height: 1.5; min-height: 22px; word-break: break-word; white-space: pre-wrap; }
+    .status { margin-top: 14px; font-size: .91rem; line-height: 1.5; min-height: 22px; word-break: break-word; white-space: pre-wrap; }
     .error { color: #b91c1c; background: #fef2f2; padding: 11px 13px; border-radius: 10px; border: 1px solid #fecaca; }
     .ok { color: #166534; background: #f0fdf4; padding: 11px 13px; border-radius: 10px; border: 1px solid #bbf7d0; }
-    pre.diag {
-      margin-top: 10px; background: #0f172a; color: #e2e8f0; padding: 12px;
-      border-radius: 10px; font-size: .78rem; overflow-x: auto; max-height: 240px; white-space: pre-wrap; display: none;
-    }
-    .note { margin-top: 14px; font-size: .82rem; color: #64748b; line-height: 1.45; }
+    .note { margin-top: 14px; font-size: .83rem; color: #64748b; line-height: 1.45; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Đổi công thức Word sang MathType</h1>
-    <p class="sub">Chọn file <strong>.docx</strong> có sẵn công thức Word. Trang web sẽ tự đếm công thức, gỡ lớp dự phòng Word cũ và tải file kết quả về máy.</p>
+    <h1>Word Equation → MathType chuẩn</h1>
+    <p class="sub">Tự động chuyển công thức sang <strong>Times New Roman</strong>, đúng cỡ chữ đề thi và <strong>tạo sẵn ảnh xem trước sắc nét</strong> (không bị khoảng trắng khi mở file).</p>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="fileInput" accept=".docx" />
@@ -51,25 +45,30 @@
       <div class="file-info" id="fileInfo"></div>
     </label>
 
+    <div class="row">
+      <label for="fontPt"><strong>Cỡ chữ công thức (font Times New Roman):</strong></label>
+      <select id="fontPt">
+        <option value="11">11 pt</option>
+        <option value="12" selected>12 pt (chuẩn đề thi)</option>
+        <option value="13">13 pt</option>
+        <option value="14">14 pt</option>
+      </select>
+    </div>
+
     <div class="opts">
       <label>
         <input type="checkbox" id="unwrapFallback" checked />
-        <span>Gỡ lớp công thức Word cũ (khuyên bật để Word bắt buộc hiện MathType)</span>
+        <span>Gỡ lớp Word cũ &amp; gắn ảnh xem trước (hiển thị MathType ngay)</span>
       </label>
       <label>
-        <input type="checkbox" id="forceDsmt4" />
-        <span>Đổi mã định danh sang <strong>Equation.DSMT4</strong> (chỉ bật nếu kích đúp chưa mở MathType 6.9 / 7.x)</span>
+        <input type="checkbox" id="forceDsmt4" checked />
+        <span>Chuẩn hóa mã <strong>Equation.DSMT4</strong> (tương thích tốt trên MathType 6.9 / 7.x và phần mềm trộn đề)</span>
       </label>
     </div>
 
     <button id="convertBtn" disabled>Chuyển đổi &amp; Tải file MathType</button>
     <div class="status" id="status"></div>
-
-    <button id="diagBtn" class="btn-secondary" type="button">Kiểm tra bộ chuyển đổi trên máy chủ</button>
-    <pre class="diag" id="diagBox"></pre>
-    <button id="copyDiagBtn" class="btn-secondary" type="button" style="display:none;margin-top:8px;">Copy kết quả kiểm tra</button>
-
-    <div class="note">Nếu file không chuyển được, bấm "Kiểm tra bộ chuyển đổi trên máy chủ" rồi copy đoạn chữ màu đen (hoặc khung báo lỗi đỏ) gửi lại để sửa đúng chỗ.</div>
+    <div class="note">Lưu ý: Bản cập nhật lần đầu sẽ cần khoảng 3–5 phút để Render cài thêm công cụ vẽ ảnh xem trước. Khi tải về file mới, thầy/cô mở bằng Word là thấy ngay công thức sắc nét.</div>
   </div>
 
   <script>
@@ -78,11 +77,9 @@
     const fileInfo = document.getElementById('fileInfo');
     const convertBtn = document.getElementById('convertBtn');
     const statusEl = document.getElementById('status');
+    const fontPt = document.getElementById('fontPt');
     const unwrapFallback = document.getElementById('unwrapFallback');
     const forceDsmt4 = document.getElementById('forceDsmt4');
-    const diagBtn = document.getElementById('diagBtn');
-    const diagBox = document.getElementById('diagBox');
-    const copyDiagBtn = document.getElementById('copyDiagBtn');
     let selectedFile = null;
 
     function showStatus(msg, type) {
@@ -124,12 +121,13 @@
     convertBtn.addEventListener('click', async () => {
       if (!selectedFile) return;
       convertBtn.disabled = true;
-      showStatus('Đang kiểm tra và chuyển đổi công thức...', '');
+      showStatus('Đang chuyển đổi, chuẩn hóa Times New Roman ' + fontPt.value + ' pt và tạo ảnh xem trước...', '');
 
       const formData = new FormData();
       formData.append('file', selectedFile);
       formData.append('unwrap_fallback', unwrapFallback.checked ? '1' : '0');
       formData.append('force_dsmt4', forceDsmt4.checked ? '1' : '0');
+      formData.append('font_pt', fontPt.value);
 
       try {
         const res = await fetch('/api/convert', { method: 'POST', body: formData });
@@ -139,10 +137,10 @@
         }
 
         const ommlBefore = res.headers.get('X-Omml-Before') || '?';
-        const ommlAfter = res.headers.get('X-Omml-After') || '?';
         const mtAdded = res.headers.get('X-Mt-Added') || '?';
-        const unwrapped = res.headers.get('X-Unwrapped') || '0';
-        const fixed = res.headers.get('X-Progid-Fixed') || '0';
+        const imgs = res.headers.get('X-Images-Added') || '0';
+        const patched = res.headers.get('X-Fonts-Patched') || '0';
+        const pt = res.headers.get('X-Font-Pt') || fontPt.value;
         const progids = decodeURIComponent(res.headers.get('X-Progids') || '');
 
         const blob = await res.blob();
@@ -156,40 +154,13 @@
         URL.revokeObjectURL(url);
 
         showStatus(
-          `Hoàn tất!\n• Công thức Word ban đầu: ${ommlBefore}\n• Đối tượng MathType mới tạo: ${mtAdded}\n• Lớp Word cũ đã gỡ: ${unwrapped} (còn lại ${ommlAfter} thẻ Word Equation)\n• Mã ProgID trong file: ${progids || '(trống)'}${fixed !== '0' ? ` (đã đổi ${fixed} thẻ sang DSMT4)` : ''}`,
+          `Hoàn tất!\n• Công thức Word ban đầu: ${ommlBefore}\n• Đối tượng MathType mới tạo: ${mtAdded}\n• Đã chuẩn hóa Times New Roman ${pt} pt: ${patched} công thức\n• Đã tạo ảnh xem trước rõ nét: ${imgs} ảnh\n• Mã ProgID: ${progids || '(trống)'}`,
           'ok'
         );
       } catch (err) {
         showStatus(err.message, 'error');
       } finally {
         convertBtn.disabled = false;
-      }
-    });
-
-    diagBtn.addEventListener('click', async () => {
-      diagBtn.disabled = true;
-      diagBox.style.display = 'block';
-      diagBox.textContent = 'Đang kiểm tra máy chủ...';
-      copyDiagBtn.style.display = 'none';
-      try {
-        const res = await fetch('/api/check-tool');
-        const data = await res.json();
-        diagBox.textContent = JSON.stringify(data, null, 2);
-        copyDiagBtn.style.display = 'block';
-      } catch (err) {
-        diagBox.textContent = 'Lỗi kết nối: ' + err.message;
-      } finally {
-        diagBtn.disabled = false;
-      }
-    });
-
-    copyDiagBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(diagBox.textContent);
-        copyDiagBtn.textContent = 'Đã copy! Thầy/cô dán vào khung chat nhé';
-        setTimeout(() => (copyDiagBtn.textContent = 'Copy kết quả kiểm tra'), 2500);
-      } catch {
-        copyDiagBtn.textContent = 'Không tự copy được — hãy bôi đen đoạn trên rồi nhấn Ctrl+C';
       }
     });
   </script>
