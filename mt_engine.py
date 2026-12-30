@@ -192,6 +192,8 @@ _KNOWN_FUNCS = (
 )
 _ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅"}
 _SPACES = {" ", "\u00a0", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2009", "\u200a", "\u205f"}
+_SPACES |= {chr(c) for c in range(0x2000, 0x200B)} | {"\u3000"}
+_QUADS = {"\u2001", "\u2003", "\u3000"}
 _INVISIBLE = {"\u200b", "\u2061", "\u2062", "\u2063", "\u2064", "&"}
 
 _BIN = set("+−±∓×÷⋅∩∪")
@@ -209,6 +211,8 @@ class Ch:
 def _classify(ch, mode):
     """mode: 'math' (nghieng), 'plain', 'bold', 'text', 'func', 'bb'."""
     if mode == "text":
+        if ch in _SPACES:
+            ch = " "
         return Ch(ch, TF_TEXT, 0x00A0 if ch == " " else ord(ch))
     if ch in _SPACES:
         return Ch(" ", TF_MTEXTRA, 0xFFFD, 0x6E)
@@ -247,7 +251,7 @@ def _chars(text, mode):
                 out.extend(_classify(c, "func") for c in fn)
                 i += len(fn)
                 continue
-        out.append(_classify(text[i], mode))
+        out.extend(_classify(text[i], mode) for _ in range(4 if text[i] in _QUADS and mode != "text" else 1))
         i += 1
     return out
 
@@ -398,7 +402,7 @@ def _parse_node(node):
 
 def _symbol_box(c, size):
     if c.style == "bb":
-        return pv.glyph("E", c.f8, size)
+        return pv.double_struck(c.ch, size)
     if c.tf == TF_MTEXTRA:
         if c.mtcode == 0xFFFD:
             return pv.space(0.22 * size)
@@ -877,17 +881,23 @@ def _in_fallback(elem):
     return any(a.tag == f"{{{MC_NS}}}Fallback" for a in elem.iterancestors())
 
 
+# Khai bao chuan cua Word cho khung anh. Duong vien "path" tham chieu @4..@11, nen
+# THIEU v:formulas thi Word cat anh thanh khung rong (cong thuc bien mat).
+_SHAPETYPE_XML = (
+    f'<v:shapetype xmlns:v="{V_NS}" xmlns:o="{O_NS}" id="_x0000_t75" coordsize="21600,21600" '
+    'o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">'
+    '<v:stroke joinstyle="miter"/><v:formulas>'
+    + "".join(f'<v:f eqn="{e}"/>' for e in (
+        "if lineDrawn pixelLineWidth 0", "sum @0 1 0", "sum 0 0 @1", "prod @2 1 2",
+        "prod @3 21600 pixelWidth", "prod @3 21600 pixelHeight", "sum @0 0 1", "prod @6 1 2",
+        "prod @7 21600 pixelWidth", "sum @8 21600 0", "prod @7 21600 pixelHeight", "sum @10 21600 0"))
+    + '</v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/>'
+    '<o:lock v:ext="edit" aspectratio="t"/></v:shapetype>'
+)
+
+
 def _shapetype():
-    st = etree.Element(f"{{{V_NS}}}shapetype", nsmap={"v": V_NS, "o": O_NS})
-    st.set("id", "_x0000_t75")
-    st.set("coordsize", "21600,21600")
-    st.set(f"{{{O_NS}}}spt", "75")
-    st.set(f"{{{O_NS}}}preferrelative", "t")
-    st.set("path", "m@4@5l@4@11@9@11@9@5xe")
-    st.set("filled", "f")
-    st.set("stroked", "f")
-    etree.SubElement(st, f"{{{V_NS}}}stroke").set("joinstyle", "miter")
-    return st
+    return etree.fromstring(_SHAPETYPE_XML)
 
 
 def _make_ole_run(ole_rid, img_rid, seq, width_pt, height_pt, descent_pt, add_shapetype):

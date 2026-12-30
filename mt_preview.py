@@ -113,7 +113,7 @@ def glyph(face, code, size):
             raw = _cp1258(code)
             face = {"I": "VI", "B": "VB", "BI": "VB"}.get(face, "VR")
             if raw is None:
-                face, raw = "R", b"?"
+                raise ValueError(f"khong ve duoc ky tu U+{ord(code):04X}")
     m = table.get(key)
     if m is None and face not in ("S", "SI", "X", "E"):
         base = unicodedata.normalize("NFD", code)[0]
@@ -149,6 +149,17 @@ def drawn_symbol(ch, size):
         b.ops += stroke(pts, lw)
     else:
         return None
+    return b
+
+
+def double_struck(letter, size):
+    """ℕ ℤ ℚ ℝ ℂ: chu Times them mot net song song, khong can font Euclid Math Two."""
+    b = glyph("R", letter, size)
+    lines = {"N": (0.19, 0.04, 0.19, 0.60), "R": (0.23, 0.02, 0.23, 0.64),
+             "Z": (0.17, 0.03, 0.55, 0.62), "Q": (0.21, 0.16, 0.21, 0.52),
+             "C": (0.20, 0.16, 0.20, 0.52)}
+    x0, y0, x1, y1 = lines[letter]
+    b.ops += stroke([(x0 * size, -y0 * size), (x1 * size, -y1 * size)], 0.035 * size)
     return b
 
 
