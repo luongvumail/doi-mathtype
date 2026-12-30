@@ -374,6 +374,66 @@ def _symbol_ext_fence(ch, top, bot, size):
     return Box(adv, -top, bot, ops)
 
 
+def _symbol_brace(ch, top, bot, size):
+    """Dau ngoac nhon he phuong trinh { } dung glyph mo rong chuan Symbol (0xEC-EF / 0xFC-FE) giong MathType 7.4."""
+    if ch == "{":
+        c_tp, c_md, c_bt, c_ex = 0xEC, 0xED, 0xEE, 0xEF
+    else:
+        c_tp, c_md, c_bt, c_ex = 0xFC, 0xFD, 0xFE, 0xEF
+    h = bot - top
+    if h < 2.55 * size:
+        s = h / 2.55
+        use_ext = False
+    elif h < 3.66 * size:
+        s = max(size, h / 2.86)
+        use_ext = False
+    else:
+        s = size
+        use_ext = True
+
+    adv = FM.S[c_tp][0] * s / 1000.0
+    y_tp = top + 0.925 * s
+    y_bt = bot - 0.075 * s
+    y_md = (top + bot) / 2.0 + 0.425 * s
+
+    ops = [("t", 0.0, y_tp, "S", s, bytes([c_tp]), adv, 0.0)]
+    if use_ext:
+        u_lo, u_hi = y_tp + 0.60 * s, y_md - 0.74 * s
+        n_u = max(1, int(math.ceil((u_hi - u_lo) / (0.72 * s)))) if u_hi > u_lo else 1
+        for k in range(n_u):
+            ye = (u_lo + u_hi) / 2.0 if n_u == 1 else u_lo + (u_hi - u_lo) * k / (n_u - 1)
+            ops.append(("t", 0.0, ye, "S", s, bytes([c_ex]), adv, 0.0))
+
+    ops.append(("t", 0.0, y_md, "S", s, bytes([c_md]), adv, 0.0))
+
+    if use_ext:
+        l_lo, l_hi = y_md + 0.74 * s, y_bt - 0.60 * s
+        n_l = max(1, int(math.ceil((l_hi - l_lo) / (0.72 * s)))) if l_hi > l_lo else 1
+        for k in range(n_l):
+            ye = (l_lo + l_hi) / 2.0 if n_l == 1 else l_lo + (l_hi - l_lo) * k / (n_l - 1)
+            ops.append(("t", 0.0, ye, "S", s, bytes([c_ex]), adv, 0.0))
+
+    ops.append(("t", 0.0, y_bt, "S", s, bytes([c_bt]), adv, 0.0))
+    return Box(adv, -top, bot, ops)
+
+
+def _system_bracket(ch, top, bot, size, open_only=False):
+    """Dau ngoac vuong cao [ ] (dac biet dau ngoac hoac he phuong trinh): 1 polyline sac net, tay ngoac can doi."""
+    pw = (0.048 if open_only else 0.045) * size
+    w = (0.48 if open_only else 0.36) * size
+    left = ch in "[⌊⌈"
+    xs = (0.14 if open_only else 0.12) * size if left else w - (0.14 if open_only else 0.12) * size
+    xe = w if left else 0.0
+    pts = []
+    if ch not in "⌊⌋":
+        pts.append((xe, top))
+    pts.append((xs, top))
+    pts.append((xs, bot))
+    if ch not in "⌈⌉":
+        pts.append((xe, bot))
+    return Box(w, -top, bot, [("l", pts, pw)])
+
+
 def _tall_brace(ch, top, bot, size):
     """Ngoac nhon cao { } dang 1 da giac khep kin Bezier muot, dau thon, mui nhon."""
     h = bot - top
@@ -505,18 +565,50 @@ def fenced(body, beg, end, size):
             out.d = max(out.d, 0.50 * size)
             return out
 
-        # Ngoac cao () va [] (boc phan so, he 2 dong): ghep glyph mo rong Symbol 0xE6-E8 / 0xE9-EB
-        if (beg in ("", "(", "[")) and (end in ("", ")", "]")):
+        # Ngoac tron cao (): ghep glyph mo rong Symbol 0xE6-E8 / 0xF6-F8
+        if (beg in ("", "(")) and (end in ("", ")")):
             half_t = max(body.a + axis, body.d - axis, 0.95 * size) + 0.08 * size
             top, bot = axis - half_t, axis + half_t
             parts = []
             if beg:
                 parts.append(_symbol_ext_fence(beg, top, bot, size))
-                parts.append(space((0.10 if beg == "[" and not end else 0.04) * size))
+                parts.append(space(0.04 * size))
             parts.append(body)
             if end:
                 parts.append(space(0.04 * size))
                 parts.append(_symbol_ext_fence(end, top, bot, size))
+            return hbox(parts)
+
+        # Ngoac vuong cao [] (dac biet ngoac hoac he phuong trinh): net polyline sac net, tay can doi
+        if (beg in ("", "[")) and (end in ("", "]")):
+            open_sys = bool(beg == "[" and not end)
+            pad_v = (0.09 if open_sys else 0.08) * size
+            half_t = max(body.a + axis, body.d - axis, 0.95 * size) + pad_v
+            top, bot = axis - half_t, axis + half_t
+            parts = []
+            if beg:
+                parts.append(_system_bracket(beg, top, bot, size, open_only=open_sys))
+                parts.append(space((0.16 if open_sys else 0.06) * size))
+            parts.append(body)
+            if end:
+                parts.append(space(0.06 * size))
+                parts.append(_system_bracket(end, top, bot, size, open_only=False))
+            return hbox(parts)
+
+        # Ngoac nhon cao {} (dac biet ngoac va he phuong trinh): glyph Symbol 0xEC-EF / 0xFC-FE chuan MathType 7.4
+        if (beg in ("", "{")) and (end in ("", "}")):
+            open_sys = bool(beg == "{" and not end)
+            pad_v = (0.10 if open_sys else 0.08) * size
+            half_t = max(body.a + axis, body.d - axis, 0.95 * size) + pad_v
+            top, bot = axis - half_t, axis + half_t
+            parts = []
+            if beg:
+                parts.append(_symbol_brace(beg, top, bot, size))
+                parts.append(space((0.10 if open_sys else 0.05) * size))
+            parts.append(body)
+            if end:
+                parts.append(space(0.05 * size))
+                parts.append(_symbol_brace(end, top, bot, size))
             return hbox(parts)
 
     half = max(body.a + axis, body.d - axis, 0.65 * size) + 0.07 * size
@@ -580,11 +672,20 @@ def grid(rows, aligns, size):
     """Ma tran / he phuong trinh. rows: list[list[Box]]."""
     ncols = max(len(r) for r in rows)
     widths = [max((r[c].w for r in rows if c < len(r)), default=0) for c in range(ncols)]
-    heights = [(max([x.a for x in r] + [0.85 * size]), max([x.d for x in r] + [0.22 * size])) for r in rows]
+
+    def _row_metrics(r):
+        # Dong don chua ngoac () nhu A(x)=0 khong keo gian qua muc khoang cach dong trong he phuong trinh
+        raw_a = max((x.a for x in r), default=0.0)
+        raw_d = max((x.d for x in r), default=0.0)
+        if raw_a <= 1.05 * size and raw_d <= 0.52 * size:
+            return (max(min(raw_a, 0.86 * size), 0.78 * size), max(min(raw_d, 0.30 * size), 0.22 * size))
+        return (max(raw_a, 0.85 * size), max(raw_d, 0.22 * size))
+
+    heights = [_row_metrics(r) for r in rows]
     ys, y = [], 0.0
     for i, (a, d) in enumerate(heights):
         if i:
-            y += max(1.50 * size, heights[i - 1][1] + a + 0.36 * size)
+            y += max(1.50 * size, heights[i - 1][1] + a + 0.32 * size)
         ys.append(y)
     shift = -AXIS * size - (ys[-1] + heights[-1][1] - heights[0][0]) / 2
     out = Box()
@@ -596,8 +697,9 @@ def grid(rows, aligns, size):
                 out.put(row[c], x + (widths[c] - row[c].w) * k, ys[r] + shift)
         x += widths[c] + (0.95 * size if c < ncols - 1 else 0)
     out.w = x
-    out.a = max(out.a, heights[0][0] - shift)
-    out.d = max(out.d, ys[-1] + heights[-1][1] + shift)
+    # Giu chieu cao hop gan sat muc thuc de ngoac { va [ khong thua khoang trang tren/duoi
+    out.a = heights[0][0] - shift
+    out.d = ys[-1] + heights[-1][1] + shift
     return out
 
 
@@ -664,9 +766,12 @@ def to_wmf(box):
             if cur_pen != pens[pw]:
                 cur_pen = pens[pw]
                 recs.append(_rec(0x012D, struct.pack("<H", cur_pen)))
-            recs.append(_rec(0x0214, struct.pack("<hh", Y(pts_f[0][1]), X(pts_f[0][0]))))
-            for px, py in pts_f[1:]:
-                recs.append(_rec(0x0213, struct.pack("<hh", Y(py), X(px))))
+            if len(pts_f) == 2:
+                recs.append(_rec(0x0214, struct.pack("<hh", Y(pts_f[0][1]), X(pts_f[0][0]))))
+                recs.append(_rec(0x0213, struct.pack("<hh", Y(pts_f[1][1]), X(pts_f[1][0]))))
+            else:
+                pts = b"".join(struct.pack("<hh", X(px), Y(py)) for px, py in pts_f)
+                recs.append(_rec(0x0325, struct.pack("<H", len(pts_f)) + pts))
             continue
         if op[0] == "p":
             if cur_pen != 1:
