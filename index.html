@@ -3,89 +3,137 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chuyển công thức Word sang MathType chuẩn</title>
+  <title>Chuyển đổi công thức Word ⇄ MathType</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f1f5f9; color: #0f172a; padding: 16px; }
-    .card { width: 100%; max-width: 560px; background: #fff; border-radius: 18px; padding: 28px; box-shadow: 0 12px 32px rgba(15, 23, 42, .08); }
-    h1 { margin: 0 0 8px; font-size: 1.38rem; }
-    p.sub { margin: 0 0 18px; color: #475569; font-size: .95rem; line-height: 1.5; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #f1f5f9; color: #0f172a; padding: 16px;
+    }
+    .card {
+      width: 100%; max-width: 500px; background: #fff; border-radius: 18px;
+      padding: 26px; box-shadow: 0 12px 32px rgba(15, 23, 42, .08);
+    }
+    h1 { margin: 0 0 16px; font-size: 1.32rem; text-align: center; }
+    .tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      background: #f1f5f9; padding: 5px; border-radius: 12px; margin-bottom: 14px;
+    }
+    .tab {
+      border: 0; background: transparent; color: #475569; padding: 10px 8px;
+      border-radius: 9px; font-size: .92rem; font-weight: 600; cursor: pointer;
+      transition: .15s; margin: 0; width: 100%;
+    }
+    .tab.active {
+      background: #fff; color: #2563eb;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
+    }
+    p.sub {
+      margin: 0 0 16px; color: #475569; font-size: .92rem;
+      line-height: 1.45; text-align: center;
+    }
     .dropzone {
-      display: block; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 28px 16px;
+      display: block; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 30px 16px;
       text-align: center; cursor: pointer; transition: .2s; background: #f8fafc;
     }
-    .dropzone.drag { border-color: #2563eb; background: #eff6ff; }
+    .dropzone:hover, .dropzone.drag { border-color: #2563eb; background: #eff6ff; }
     .dropzone input { display: none; }
-    .file-info { margin-top: 12px; font-size: .9rem; color: #1d4ed8; font-weight: 600; word-break: break-word; }
-    .row { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .9rem; color: #1e293b; }
-    select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: .9rem; background: #fff; color: #0f172a; }
-    .opts { margin-top: 12px; display: grid; gap: 8px; font-size: .89rem; color: #334155; }
-    .opts label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; line-height: 1.35; }
-    button {
+    .drop-title { font-size: .97rem; color: #0f172a; }
+    .drop-hint { font-size: .82rem; color: #64748b; margin-top: 6px; }
+    .file-info { margin-top: 12px; font-size: .89rem; color: #1d4ed8; font-weight: 600; word-break: break-word; }
+    .size-row {
+      margin-top: 14px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; font-size: .91rem; color: #334155;
+    }
+    select {
+      padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: .9rem; background: #fff; color: #0f172a;
+    }
+    .submit-btn {
       width: 100%; margin-top: 16px; padding: 13px 16px; border: 0; border-radius: 12px;
       background: #2563eb; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer;
+      transition: .15s;
     }
-    button:hover:not(:disabled) { background: #1d4ed8; }
-    button:disabled { background: #94a3b8; cursor: not-allowed; }
-    .status { margin-top: 14px; font-size: .91rem; line-height: 1.5; min-height: 22px; word-break: break-word; white-space: pre-wrap; }
+    .submit-btn:hover:not(:disabled) { background: #1d4ed8; }
+    .submit-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+    .status {
+      margin-top: 14px; font-size: .9rem; line-height: 1.5;
+      min-height: 20px; word-break: break-word; white-space: pre-wrap;
+    }
     .error { color: #b91c1c; background: #fef2f2; padding: 11px 13px; border-radius: 10px; border: 1px solid #fecaca; }
     .ok { color: #166534; background: #f0fdf4; padding: 11px 13px; border-radius: 10px; border: 1px solid #bbf7d0; }
-    .note { margin-top: 14px; font-size: .83rem; color: #64748b; line-height: 1.45; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Word Equation → MathType chuẩn</h1>
-    <p class="sub">Tự động chuyển công thức sang <strong>Times New Roman</strong>, đúng cỡ chữ đề thi và <strong>tạo sẵn ảnh xem trước sắc nét</strong> (không bị khoảng trắng khi mở file).</p>
+    <h1>Chuyển đổi công thức Word ⇄ MathType</h1>
+
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" id="tabToMt" role="tab" aria-selected="true">Word → MathType</button>
+      <button type="button" class="tab" id="tabToWord" role="tab" aria-selected="false">MathType → Word</button>
+    </div>
+
+    <p class="sub" id="subText">Đổi công thức Word Equation trong file <strong>.docx</strong> sang đối tượng MathType.</p>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="fileInput" accept=".docx" />
-      <div><strong>Bấm vào đây để chọn file Word</strong><br />hoặc kéo thả file <strong>.docx</strong> vào ô này</div>
-      <div style="font-size:.82rem;color:#64748b;margin-top:8px;">Dung lượng tối đa 15 MB</div>
+      <div class="drop-title"><strong>Chọn file Word (.docx)</strong> hoặc kéo thả vào đây</div>
+      <div class="drop-hint">Dung lượng tối đa 15 MB</div>
       <div class="file-info" id="fileInfo"></div>
     </label>
 
-    <div class="row">
-      <label for="fontPt"><strong>Cỡ chữ công thức (font Times New Roman):</strong></label>
+    <div class="size-row" id="sizeRow">
+      <label for="fontPt">Cỡ chữ công thức:</label>
       <select id="fontPt">
         <option value="11">11 pt</option>
-        <option value="12" selected>12 pt (chuẩn đề thi)</option>
+        <option value="12" selected>12 pt (mặc định)</option>
         <option value="13">13 pt</option>
         <option value="14">14 pt</option>
       </select>
     </div>
 
-    <div class="opts">
-      <label>
-        <input type="checkbox" id="unwrapFallback" checked />
-        <span>Gỡ lớp Word cũ &amp; gắn ảnh xem trước (hiển thị MathType ngay)</span>
-      </label>
-      <label>
-        <input type="checkbox" id="forceDsmt4" checked />
-        <span>Chuẩn hóa mã <strong>Equation.DSMT4</strong> (tương thích tốt trên MathType 6.9 / 7.x và phần mềm trộn đề)</span>
-      </label>
-    </div>
-
-    <button id="convertBtn" disabled>Chuyển đổi &amp; Tải file MathType</button>
+    <button type="button" class="submit-btn" id="convertBtn" disabled>Chuyển sang MathType</button>
     <div class="status" id="status"></div>
-    <div class="note">Lưu ý: Ảnh xem trước dạng vector (WMF) dùng font Times New Roman và Symbol trên máy của thầy/cô. Công thức nào chưa hỗ trợ sẽ được giữ nguyên dạng Word Equation.</div>
   </div>
 
   <script>
+    const tabToMt = document.getElementById('tabToMt');
+    const tabToWord = document.getElementById('tabToWord');
+    const subText = document.getElementById('subText');
+    const sizeRow = document.getElementById('sizeRow');
     const dropzone = document.getElementById('dropzone');
     const fileInput = document.getElementById('fileInput');
     const fileInfo = document.getElementById('fileInfo');
+    const fontPt = document.getElementById('fontPt');
     const convertBtn = document.getElementById('convertBtn');
     const statusEl = document.getElementById('status');
-    const fontPt = document.getElementById('fontPt');
-    const unwrapFallback = document.getElementById('unwrapFallback');
-    const forceDsmt4 = document.getElementById('forceDsmt4');
+
+    let mode = 'to-mt'; // 'to-mt' | 'to-word'
     let selectedFile = null;
 
     function showStatus(msg, type) {
       statusEl.textContent = msg;
       statusEl.className = 'status' + (type ? ' ' + type : '');
     }
+
+    function setMode(nextMode) {
+      mode = nextMode;
+      const isToMt = mode === 'to-mt';
+      tabToMt.classList.toggle('active', isToMt);
+      tabToMt.setAttribute('aria-selected', String(isToMt));
+      tabToWord.classList.toggle('active', !isToMt);
+      tabToWord.setAttribute('aria-selected', String(!isToMt));
+
+      subText.innerHTML = isToMt
+        ? 'Đổi công thức Word Equation trong file <strong>.docx</strong> sang đối tượng MathType.'
+        : 'Đổi công thức MathType trong file <strong>.docx</strong> sang Word Equation gốc.';
+      sizeRow.style.display = isToMt ? 'flex' : 'none';
+      convertBtn.textContent = isToMt ? 'Chuyển sang MathType' : 'Chuyển sang Word Equation';
+      showStatus('', '');
+    }
+
+    tabToMt.addEventListener('click', () => setMode('to-mt'));
+    tabToWord.addEventListener('click', () => setMode('to-word'));
 
     function setFile(file) {
       showStatus('', '');
@@ -94,14 +142,14 @@
         selectedFile = null;
         fileInfo.textContent = '';
         convertBtn.disabled = true;
-        showStatus('Chỉ chọn được file Word đuôi .docx.', 'error');
+        showStatus('Chỉ hỗ trợ file Word đuôi .docx.', 'error');
         return;
       }
       if (file.size > 15 * 1024 * 1024) {
         selectedFile = null;
         fileInfo.textContent = '';
         convertBtn.disabled = true;
-        showStatus('File lớn hơn 15 MB. Hãy tách nhỏ file rồi thử lại.', 'error');
+        showStatus('File lớn hơn 15 MB. Vui lòng tách nhỏ file rồi thử lại.', 'error');
         return;
       }
       selectedFile = file;
@@ -120,44 +168,53 @@
 
     convertBtn.addEventListener('click', async () => {
       if (!selectedFile) return;
+      const isToMt = mode === 'to-mt';
       convertBtn.disabled = true;
-      showStatus('Đang chuyển đổi, chuẩn hóa Times New Roman ' + fontPt.value + ' pt và tạo ảnh xem trước...', '');
+      showStatus(isToMt ? 'Đang chuyển sang MathType...' : 'Đang chuyển sang Word Equation...', '');
 
       const formData = new FormData();
       formData.append('file', selectedFile);
-      formData.append('unwrap_fallback', unwrapFallback.checked ? '1' : '0');
-      formData.append('force_dsmt4', forceDsmt4.checked ? '1' : '0');
-      formData.append('font_pt', fontPt.value);
+      if (isToMt) {
+        formData.append('font_pt', fontPt.value);
+      }
+
+      const endpoint = isToMt ? '/api/convert' : '/api/convert-to-omml';
+      const suffix = isToMt ? '_mathtype.docx' : '_word_equation.docx';
 
       try {
-        const res = await fetch('/api/convert', { method: 'POST', body: formData });
+        const res = await fetch(endpoint, { method: 'POST', body: formData });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Chuyển đổi chưa thành công.' }));
           throw new Error(err.detail || 'Có lỗi xảy ra trên máy chủ.');
         }
 
-        const ommlBefore = res.headers.get('X-Omml-Before') || '?';
-        const mtAdded = res.headers.get('X-Mt-Added') || '?';
-        const imgs = res.headers.get('X-Images-Added') || '0';
-        const patched = res.headers.get('X-Fonts-Patched') || '0';
-        const pt = res.headers.get('X-Font-Pt') || fontPt.value;
-        const failed = Number(res.headers.get('X-Failed') || 0);
-        const progids = decodeURIComponent(res.headers.get('X-Progids') || '');
-
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = selectedFile.name.replace(/\.docx$/i, '_mathtype.docx');
+        a.download = selectedFile.name.replace(/\.docx$/i, suffix);
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
 
-        showStatus(
-          `Hoàn tất!\n• Công thức Word ban đầu: ${ommlBefore}\n• Đối tượng MathType mới tạo: ${mtAdded}\n• Đã chuẩn hóa Times New Roman ${pt} pt: ${patched} công thức\n• Đã tạo ảnh xem trước rõ nét: ${imgs} ảnh\n• Mã ProgID: ${progids || '(trống)'}${failed ? `\n• Chưa chuyển được (giữ nguyên Word Equation): ${failed} công thức` : ''}`,
-          'ok'
-        );
+        const failed = Number(res.headers.get('X-Failed') || 0);
+        if (isToMt) {
+          const mtAdded = res.headers.get('X-Mt-Added') || '0';
+          const pt = res.headers.get('X-Font-Pt') || fontPt.value;
+          showStatus(
+            `Hoàn tất! Đã chuyển đổi ${mtAdded} công thức sang MathType (cỡ ${pt} pt).` +
+            (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
+            'ok'
+          );
+        } else {
+          const ommlAdded = res.headers.get('X-Omml-Added') || '0';
+          showStatus(
+            `Hoàn tất! Đã chuyển đổi ${ommlAdded} công thức sang Word Equation.` +
+            (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
+            'ok'
+          );
+        }
       } catch (err) {
         showStatus(err.message, 'error');
       } finally {
