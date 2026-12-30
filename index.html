@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chuyển đổi công thức Word ⇄ MathType</title>
+  <title>Chuyển đổi công thức Toán (.docx)</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
     body {
@@ -14,36 +14,37 @@
       width: 100%; max-width: 500px; background: #fff; border-radius: 18px;
       padding: 26px; box-shadow: 0 12px 32px rgba(15, 23, 42, .08);
     }
-    h1 { margin: 0 0 16px; font-size: 1.32rem; text-align: center; }
-    .tabs {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-      background: #f1f5f9; padding: 5px; border-radius: 12px; margin-bottom: 14px;
-    }
-    .tab {
-      border: 0; background: transparent; color: #475569; padding: 10px 8px;
-      border-radius: 9px; font-size: .92rem; font-weight: 600; cursor: pointer;
-      transition: .15s; margin: 0; width: 100%;
-    }
-    .tab.active {
-      background: #fff; color: #2563eb;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
-    }
+    h1 { margin: 0 0 6px; font-size: 1.32rem; text-align: center; }
     p.sub {
-      margin: 0 0 16px; color: #475569; font-size: .92rem;
+      margin: 0 0 18px; color: #475569; font-size: .91rem;
       line-height: 1.45; text-align: center;
     }
     .dropzone {
-      display: block; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 30px 16px;
+      display: block; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 28px 16px;
       text-align: center; cursor: pointer; transition: .2s; background: #f8fafc;
     }
     .dropzone:hover, .dropzone.drag { border-color: #2563eb; background: #eff6ff; }
     .dropzone input { display: none; }
-    .drop-title { font-size: .97rem; color: #0f172a; }
+    .drop-title { font-size: .96rem; color: #0f172a; }
     .drop-hint { font-size: .82rem; color: #64748b; margin-top: 6px; }
     .file-info { margin-top: 12px; font-size: .89rem; color: #1d4ed8; font-weight: 600; word-break: break-word; }
+    .label { margin: 16px 0 8px; font-size: .9rem; font-weight: 600; color: #334155; }
+    .modes {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      background: #f1f5f9; padding: 5px; border-radius: 12px;
+    }
+    .mode-btn {
+      border: 0; background: transparent; color: #475569; padding: 10px 6px;
+      border-radius: 9px; font-size: .88rem; font-weight: 600; cursor: pointer;
+      transition: .15s; margin: 0; width: 100%;
+    }
+    .mode-btn.active {
+      background: #fff; color: #2563eb;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
+    }
     .size-row {
       margin-top: 14px; display: flex; align-items: center; justify-content: space-between;
-      gap: 12px; font-size: .91rem; color: #334155;
+      gap: 12px; font-size: .9rem; color: #334155;
     }
     select {
       padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 8px;
@@ -66,21 +67,22 @@
 </head>
 <body>
   <div class="card">
-    <h1>Chuyển đổi công thức Word ⇄ MathType</h1>
-
-    <div class="tabs" role="tablist">
-      <button type="button" class="tab active" id="tabToMt" role="tab" aria-selected="true">Word → MathType</button>
-      <button type="button" class="tab" id="tabToWord" role="tab" aria-selected="false">MathType → Word</button>
-    </div>
-
-    <p class="sub" id="subText">Đổi công thức Word Equation trong file <strong>.docx</strong> sang đối tượng MathType.</p>
+    <h1>Chuyển đổi công thức Toán</h1>
+    <p class="sub">Tự động nhận diện công thức trong file <strong>.docx</strong> (MathType, Word Equation, LaTeX) và đổi sang định dạng bạn chọn.</p>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="fileInput" accept=".docx" />
       <div class="drop-title"><strong>Chọn file Word (.docx)</strong> hoặc kéo thả vào đây</div>
-      <div class="drop-hint">Dung lượng tối đa 15 MB</div>
+      <div class="drop-hint">Chỉ hỗ trợ định dạng .docx (tối đa 15 MB)</div>
       <div class="file-info" id="fileInfo"></div>
     </label>
+
+    <div class="label">Đổi toàn bộ công thức sang:</div>
+    <div class="modes" role="radiogroup" aria-label="Định dạng đích">
+      <button type="button" class="mode-btn active" data-target="mathtype" aria-checked="true">MathType</button>
+      <button type="button" class="mode-btn" data-target="omml" aria-checked="false">Word Equation</button>
+      <button type="button" class="mode-btn" data-target="latex" aria-checked="false">LaTeX ($...$)</button>
+    </div>
 
     <div class="size-row" id="sizeRow">
       <label for="fontPt">Cỡ chữ công thức:</label>
@@ -97,18 +99,22 @@
   </div>
 
   <script>
-    const tabToMt = document.getElementById('tabToMt');
-    const tabToWord = document.getElementById('tabToWord');
-    const subText = document.getElementById('subText');
-    const sizeRow = document.getElementById('sizeRow');
     const dropzone = document.getElementById('dropzone');
     const fileInput = document.getElementById('fileInput');
     const fileInfo = document.getElementById('fileInfo');
+    const modeBtns = Array.from(document.querySelectorAll('.mode-btn'));
+    const sizeRow = document.getElementById('sizeRow');
     const fontPt = document.getElementById('fontPt');
     const convertBtn = document.getElementById('convertBtn');
     const statusEl = document.getElementById('status');
 
-    let mode = 'to-mt'; // 'to-mt' | 'to-word'
+    const TARGET_META = {
+      mathtype: { label: 'MathType', btn: 'Chuyển sang MathType', suffix: '_mathtype.docx' },
+      omml:     { label: 'Word Equation', btn: 'Chuyển sang Word Equation', suffix: '_word_equation.docx' },
+      latex:    { label: 'LaTeX', btn: 'Chuyển sang LaTeX', suffix: '_latex.docx' },
+    };
+
+    let target = 'mathtype';
     let selectedFile = null;
 
     function showStatus(msg, type) {
@@ -116,29 +122,34 @@
       statusEl.className = 'status' + (type ? ' ' + type : '');
     }
 
-    function setMode(nextMode) {
-      mode = nextMode;
-      const isToMt = mode === 'to-mt';
-      tabToMt.classList.toggle('active', isToMt);
-      tabToMt.setAttribute('aria-selected', String(isToMt));
-      tabToWord.classList.toggle('active', !isToMt);
-      tabToWord.setAttribute('aria-selected', String(!isToMt));
-
-      subText.innerHTML = isToMt
-        ? 'Đổi công thức Word Equation trong file <strong>.docx</strong> sang đối tượng MathType.'
-        : 'Đổi công thức MathType trong file <strong>.docx</strong> sang Word Equation gốc.';
-      sizeRow.style.display = isToMt ? 'flex' : 'none';
-      convertBtn.textContent = isToMt ? 'Chuyển sang MathType' : 'Chuyển sang Word Equation';
+    function setTarget(next) {
+      target = next;
+      for (const btn of modeBtns) {
+        const on = btn.dataset.target === target;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-checked', String(on));
+      }
+      sizeRow.style.display = target === 'mathtype' ? 'flex' : 'none';
+      convertBtn.textContent = TARGET_META[target].btn;
       showStatus('', '');
     }
 
-    tabToMt.addEventListener('click', () => setMode('to-mt'));
-    tabToWord.addEventListener('click', () => setMode('to-word'));
+    for (const btn of modeBtns) {
+      btn.addEventListener('click', () => setTarget(btn.dataset.target));
+    }
 
     function setFile(file) {
       showStatus('', '');
       if (!file) return;
-      if (!file.name.toLowerCase().endsWith('.docx')) {
+      const low = file.name.toLowerCase();
+      if (low.endsWith('.doc')) {
+        selectedFile = null;
+        fileInfo.textContent = '';
+        convertBtn.disabled = true;
+        showStatus('Chỉ hỗ trợ file Word đuôi .docx. Hãy mở file bằng Word → Lưu lại dưới dạng .docx rồi tải lên nhé.', 'error');
+        return;
+      }
+      if (!low.endsWith('.docx')) {
         selectedFile = null;
         fileInfo.textContent = '';
         convertBtn.disabled = true;
@@ -168,21 +179,19 @@
 
     convertBtn.addEventListener('click', async () => {
       if (!selectedFile) return;
-      const isToMt = mode === 'to-mt';
+      const meta = TARGET_META[target];
       convertBtn.disabled = true;
-      showStatus(isToMt ? 'Đang chuyển sang MathType...' : 'Đang chuyển sang Word Equation...', '');
+      showStatus(`Đang chuyển sang ${meta.label}...`, '');
 
       const formData = new FormData();
       formData.append('file', selectedFile);
-      if (isToMt) {
+      formData.append('target', target);
+      if (target === 'mathtype') {
         formData.append('font_pt', fontPt.value);
       }
 
-      const endpoint = isToMt ? '/api/convert' : '/api/convert-to-omml';
-      const suffix = isToMt ? '_mathtype.docx' : '_word_equation.docx';
-
       try {
-        const res = await fetch(endpoint, { method: 'POST', body: formData });
+        const res = await fetch('/api/convert', { method: 'POST', body: formData });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Chuyển đổi chưa thành công.' }));
           throw new Error(err.detail || 'Có lỗi xảy ra trên máy chủ.');
@@ -192,29 +201,20 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = selectedFile.name.replace(/\.docx$/i, suffix);
+        a.download = selectedFile.name.replace(/\.docx$/i, meta.suffix);
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
 
+        const converted = res.headers.get('X-Converted') || '0';
         const failed = Number(res.headers.get('X-Failed') || 0);
-        if (isToMt) {
-          const mtAdded = res.headers.get('X-Mt-Added') || '0';
-          const pt = res.headers.get('X-Font-Pt') || fontPt.value;
-          showStatus(
-            `Hoàn tất! Đã chuyển đổi ${mtAdded} công thức sang MathType (cỡ ${pt} pt).` +
-            (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
-            'ok'
-          );
-        } else {
-          const ommlAdded = res.headers.get('X-Omml-Added') || '0';
-          showStatus(
-            `Hoàn tất! Đã chuyển đổi ${ommlAdded} công thức sang Word Equation.` +
-            (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
-            'ok'
-          );
-        }
+        const extra = target === 'mathtype' ? ` (cỡ ${res.headers.get('X-Font-Pt') || fontPt.value} pt)` : '';
+        showStatus(
+          `Hoàn tất! Đã chuyển đổi ${converted} công thức sang ${meta.label}${extra}.` +
+          (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
+          'ok'
+        );
       } catch (err) {
         showStatus(err.message, 'error');
       } finally {

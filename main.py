@@ -10,6 +10,7 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from lxml import etree
 
+import latex_bridge
 import mt_engine
 import mt_to_omml
 
@@ -48,7 +49,7 @@ def quick_inspect(path: Path) -> dict:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
     omml_count = 0
     mt_count = 0
-    eq3_count = 0
+    latex_count = 0
     with zipfile.ZipFile(path, "r") as zf:
         for info in zf.infolist():
             if not TARGET_XML_RE.match(info.filename):
@@ -60,12 +61,10 @@ def quick_inspect(path: Path) -> dict:
             omml_count += sum(1 for om in root.iter(f"{{{M_NS}}}oMath") if not _in_fallback(om))
             for ole in root.iter(f"{{{O_NS}}}OLEObject"):
                 pid = (ole.get("ProgID") or "").lower()
-                if pid == "equation.3":
-                    eq3_count += 1
+                if pid.startswith("equation.") or "mathtype" in pid:
                     mt_count += 1
-                elif pid.startswith("equation.") or "mathtype" in pid:
-                    mt_count += 1
-    return {"omml": omml_count, "mt": mt_count, "eq3": eq3_count}
+            latex_count += latex_bridge.count_latex_in_root(root)
+    return {"omml": omml_count, "mt": mt_count, "latex": latex_count}
 
 
 async def _save_upload(file: UploadFile, dst: Path) -> None:
@@ -78,18 +77,98 @@ async def _save_upload(file: UploadFile, dst: Path) -> None:
             f.write(chunk)
 
 
+def _validate_docx_filename(filename: str) -> None:
+    low = (filename or "").lower()
+    if low.endswith(".doc"):
+        raise HTTPException(
+            status_code=400,
+            detail="Chỉ hỗ trợ file Word đuôi .docx. Với file .doc cũ, hãy mở bằng Word rồi chọn Lưu dạng .docx (Save As → .docx) trước khi tải lên.",
+        )
+    if not low.endswith(".docx"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file Word đuôi .docx.")
+
+
+def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int, tmp_dir: Path) -> dict:
+    """Chuyen doi linh hoat moi file .docx (chua MathType, Word Equation, LaTeX hoac tron lan) sang 1 dich duy nhat."""
+    before = quick_inspect(in_path)
+    total_found = before["omml"] + before["mt"] + before["latex"]
+    if total_found == 0:
+        raise ValueError(
+            "Không tìm thấy công thức toán nào (MathType, Word Equation hoặc LaTeX $...$) trong file. "
+            "Nếu công thức là ảnh chụp hoặc chữ gõ thường thì công cụ không thể chuyển đổi."
+        )
+
+    cur_path = in_path
+    converted = 0
+    errors = 0
+
+    if target == "mathtype":
+        if before["omml"] == 0 and before["latex"] == 0:
+            raise ValueError(
+                f"File này đã là công thức MathType ({before['mt']} công thức). "
+                "Hãy chọn đích \"Word Equation\" hoặc \"LaTeX\" nếu bạn muốn chuyển đổi."
+            )
+        if before["latex"] > 0:
+            step1 = tmp_dir / "step_ltx_to_omml.docx"
+            st_ltx = latex_bridge.convert_latex_docx_to_omml(cur_path, step1)
+            errors += st_ltx["errors"]
+            cur_path = step1
+        st_mt = mt_engine.convert_docx(cur_path, out_path, font_pt=font_pt)
+        converted = st_mt["mt_added"]
+        errors += st_mt["errors"]
+
+    elif target == "omml":
+        if before["mt"] == 0 and before["latex"] == 0:
+            raise ValueError(
+                f"File này đã là công thức Word Equation ({before['omml']} công thức). "
+                "Hãy chọn đích \"MathType\" hoặc \"LaTeX\" nếu bạn muốn chuyển đổi."
+            )
+        if before["mt"] > 0:
+            step1 = tmp_dir / "step_mt_to_omml.docx"
+            st_mt = mt_to_omml.convert_mathtype_docx(cur_path, step1)
+            converted += st_mt["omml_added"]
+            errors += st_mt["errors"]
+            cur_path = step1
+        if before["latex"] > 0:
+            st_ltx = latex_bridge.convert_latex_docx_to_omml(cur_path, out_path)
+            converted += st_ltx["omml_added"]
+            errors += st_ltx["errors"]
+        else:
+            shutil.copyfile(cur_path, out_path)
+
+    elif target == "latex":
+        if before["mt"] == 0 and before["omml"] == 0:
+            raise ValueError(
+                f"File này đã chứa công thức LaTeX ({before['latex']} công thức). "
+                "Hãy chọn đích \"MathType\" hoặc \"Word Equation\" nếu bạn muốn chuyển đổi."
+            )
+        if before["mt"] > 0:
+            step1 = tmp_dir / "step_mt_to_omml.docx"
+            st_mt = mt_to_omml.convert_mathtype_docx(cur_path, step1)
+            errors += st_mt["errors"]
+            cur_path = step1
+        st_ltx = latex_bridge.convert_omml_docx_to_latex(cur_path, out_path)
+        converted = st_ltx["latex_added"]
+        errors += st_ltx["errors"]
+
+    else:
+        raise ValueError("Định dạng đích không hợp lệ.")
+
+    return {"before": before, "converted": converted, "errors": errors}
+
+
 @app.get("/health")
 def health_check():
     return {
         "status": "ok",
-        "engine": "mt_engine_v5",
-        "features": ["omml_to_mathtype", "mathtype_to_omml"],
+        "engine": "mt_engine_v6",
+        "formats": ["mathtype", "omml", "latex"],
     }
 
 
 @app.get("/api/check-tool")
 def check_tool():
-    return {"found": True, "engine": "mt_engine_v5 (Word Equation <-> MathType)"}
+    return {"found": True, "engine": "mt_engine_v6 (MathType <-> Word Equation <-> LaTeX)"}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -101,22 +180,26 @@ def serve_home():
 async def convert_file(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    unwrap_fallback: str = Form("1"),
-    force_dsmt4: str = Form("1"),
+    target: str = Form("mathtype"),
     font_pt: str = Form("12"),
 ):
     orig_name = file.filename or "tailieu.docx"
-    if not orig_name.lower().endswith(".docx"):
-        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file Word đuôi .docx.")
+    _validate_docx_filename(orig_name)
+
+    target_norm = (target or "mathtype").strip().lower()
+    if target_norm in ("word", "word_equation", "word-equation"):
+        target_norm = "omml"
+    if target_norm not in ("mathtype", "omml", "latex"):
+        raise HTTPException(status_code=400, detail="Định dạng đích phải là mathtype, omml hoặc latex.")
 
     try:
-        target_pt = int(font_pt)
-        if target_pt < 8 or target_pt > 24:
-            target_pt = 12
+        pt = int(font_pt)
+        if pt < 8 or pt > 24:
+            pt = 12
     except ValueError:
-        target_pt = 12
+        pt = 12
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mt_to_mt_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"conv_{target_norm}_"))
     in_path = tmp_dir / f"{uuid.uuid4().hex}_in.docx"
     out_path = tmp_dir / f"{uuid.uuid4().hex}_out.docx"
 
@@ -126,30 +209,25 @@ async def convert_file(
         if not is_valid_docx(in_path):
             raise HTTPException(status_code=400, detail="File .docx không hợp lệ hoặc bị hỏng.")
 
-        before = quick_inspect(in_path)
-        if before["omml"] == 0:
+        try:
+            res = _run_conversion(in_path, out_path, target_norm, pt, tmp_dir)
+        except ValueError as ve:
             cleanup_dir(tmp_dir)
-            if before["mt"] > 0:
-                detail = (
-                    f"File này đang chứa {before['mt']} công thức MathType (không có công thức Word Equation). "
-                    "Hãy chuyển sang tab \"MathType → Word\" nếu bạn muốn đổi ngược lại."
-                )
-            else:
-                detail = (
-                    "Không tìm thấy công thức Word Equation nào trong file. "
-                    "Nếu công thức là ảnh chụp, chữ gõ thường hoặc mã LaTeX thì công cụ không thể chuyển đổi."
-                )
-            return JSONResponse(status_code=422, content={"detail": detail, "before": before})
+            return JSONResponse(status_code=422, content={"detail": str(ve)})
 
-        stats = mt_engine.convert_docx(in_path, out_path, font_pt=target_pt)
-        if stats["mt_added"] <= 0 or not out_path.exists():
+        if res["converted"] <= 0 or not out_path.exists():
             cleanup_dir(tmp_dir)
             return JSONResponse(
                 status_code=500,
-                content={"detail": f"Không chuyển đổi được công thức nào (lỗi: {stats['errors']})."},
+                content={"detail": f"Không chuyển đổi được công thức nào (lỗi: {res['errors']})."},
             )
 
-        download_name = Path(orig_name).stem + "_mathtype.docx"
+        suffix_map = {
+            "mathtype": "_mathtype.docx",
+            "omml": "_word_equation.docx",
+            "latex": "_latex.docx",
+        }
+        download_name = Path(orig_name).stem + suffix_map[target_norm]
         encoded_name = quote(download_name)
         background_tasks.add_task(cleanup_dir, tmp_dir)
 
@@ -157,17 +235,14 @@ async def convert_file(
             path=out_path,
             media_type=DOCX_MIME,
             headers={
-                "Content-Disposition": f"attachment; filename=\"converted_mathtype.docx\"; filename*=UTF-8''{encoded_name}",
-                "X-Omml-Before": str(stats["omml_before"]),
-                "X-Omml-After": "0",
-                "X-Mt-Added": str(stats["mt_added"]),
-                "X-Unwrapped": str(stats["mt_added"]),
-                "X-Failed": str(stats["errors"]),
-                "X-Images-Added": str(stats["images_added"]),
-                "X-Fonts-Patched": str(stats["mt_added"]),
-                "X-Font-Pt": str(target_pt),
-                "X-Progid-Fixed": "0",
-                "X-Progids": "Equation.DSMT4",
+                "Content-Disposition": f"attachment; filename=\"converted{suffix_map[target_norm]}\"; filename*=UTF-8''{encoded_name}",
+                "X-Target": target_norm,
+                "X-Converted": str(res["converted"]),
+                "X-Failed": str(res["errors"]),
+                "X-Font-Pt": str(pt),
+                "X-Mt-Added": str(res["converted"] if target_norm == "mathtype" else 0),
+                "X-Omml-Added": str(res["converted"] if target_norm == "omml" else 0),
+                "X-Latex-Added": str(res["converted"] if target_norm == "latex" else 0),
             },
         )
     except HTTPException:
@@ -179,67 +254,11 @@ async def convert_file(
 
 
 @app.post("/api/convert-to-omml")
-async def convert_mathtype_to_word(
+async def convert_to_omml_alias(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
 ):
-    orig_name = file.filename or "tailieu.docx"
-    if not orig_name.lower().endswith(".docx"):
-        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file Word đuôi .docx.")
-
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mt_to_omml_"))
-    in_path = tmp_dir / f"{uuid.uuid4().hex}_in.docx"
-    out_path = tmp_dir / f"{uuid.uuid4().hex}_out.docx"
-
-    try:
-        await _save_upload(file, in_path)
-
-        if not is_valid_docx(in_path):
-            raise HTTPException(status_code=400, detail="File .docx không hợp lệ hoặc bị hỏng.")
-
-        before = quick_inspect(in_path)
-        if before["mt"] == 0:
-            cleanup_dir(tmp_dir)
-            if before["omml"] > 0:
-                detail = (
-                    f"File này đã có sẵn {before['omml']} công thức Word Equation (không có công thức MathType). "
-                    "Hãy chuyển sang tab \"Word → MathType\" nếu bạn muốn đổi sang MathType."
-                )
-            else:
-                detail = (
-                    "Không tìm thấy công thức MathType nào trong file. "
-                    "Nếu công thức là ảnh chụp hoặc chữ gõ thường thì công cụ không thể chuyển đổi."
-                )
-            return JSONResponse(status_code=422, content={"detail": detail, "before": before})
-
-        stats = mt_to_omml.convert_mathtype_docx(in_path, out_path)
-        if stats["omml_added"] <= 0 or not out_path.exists():
-            cleanup_dir(tmp_dir)
-            return JSONResponse(
-                status_code=500,
-                content={"detail": f"Không chuyển đổi được công thức MathType nào (lỗi: {stats['errors']})."},
-            )
-
-        download_name = Path(orig_name).stem + "_word_equation.docx"
-        encoded_name = quote(download_name)
-        background_tasks.add_task(cleanup_dir, tmp_dir)
-
-        return FileResponse(
-            path=out_path,
-            media_type=DOCX_MIME,
-            headers={
-                "Content-Disposition": f"attachment; filename=\"converted_word_equation.docx\"; filename*=UTF-8''{encoded_name}",
-                "X-Mt-Before": str(stats["mt_before"]),
-                "X-Omml-Added": str(stats["omml_added"]),
-                "X-Failed": str(stats["errors"]),
-            },
-        )
-    except HTTPException:
-        cleanup_dir(tmp_dir)
-        raise
-    except Exception as exc:
-        cleanup_dir(tmp_dir)
-        return JSONResponse(status_code=500, content={"detail": f"Lỗi hệ thống: {exc}"})
+    return await convert_file(background_tasks=background_tasks, file=file, target="omml", font_pt="12")
 
 
 import compare_tool

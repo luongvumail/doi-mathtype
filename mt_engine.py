@@ -170,6 +170,16 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int | None]] = {
     "∑": (TF_SYMBOL, 0x2211, 0xE5),
     "∏": (TF_SYMBOL, 0x220F, 0xD5),
     "∫": (TF_SYMBOL, 0x222B, 0xF2),
+    "⟨": (TF_SYMBOL, 0x2329, 0xE1),
+    "⟩": (TF_SYMBOL, 0x232A, 0xF1),
+    "↑": (TF_SYMBOL, 0x2191, 0xAD),
+    "↓": (TF_SYMBOL, 0x2193, 0xAF),
+    "¬": (TF_SYMBOL, 0x00AC, 0xD8),
+    "∋": (TF_SYMBOL, 0x220B, 0x27),
+    "∴": (TF_SYMBOL, 0x2234, 0x5C),
+    "•": (TF_SYMBOL, 0x2022, 0xB7),
+    "≃": (TF_SYMBOL, 0x2245, 0x40),
+    "↦": (TF_SYMBOL, 0x2192, 0xAE),
 }
 
 _BB = {"ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℝ": "R", "ℂ": "C"}
