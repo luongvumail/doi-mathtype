@@ -68,7 +68,7 @@
 
     <button id="convertBtn" disabled>Chuyển đổi &amp; Tải file MathType</button>
     <div class="status" id="status"></div>
-    <div class="note">Lưu ý: Bản cập nhật lần đầu sẽ cần khoảng 3–5 phút để Render cài thêm công cụ vẽ ảnh xem trước. Khi tải về file mới, thầy/cô mở bằng Word là thấy ngay công thức sắc nét.</div>
+    <div class="note">Lưu ý: Ảnh xem trước dạng vector (WMF) dùng font Times New Roman và Symbol trên máy của thầy/cô. Công thức nào chưa hỗ trợ sẽ được giữ nguyên dạng Word Equation.</div>
   </div>
 
   <script>
@@ -141,6 +141,7 @@
         const imgs = res.headers.get('X-Images-Added') || '0';
         const patched = res.headers.get('X-Fonts-Patched') || '0';
         const pt = res.headers.get('X-Font-Pt') || fontPt.value;
+        const failed = Number(res.headers.get('X-Failed') || 0);
         const progids = decodeURIComponent(res.headers.get('X-Progids') || '');
 
         const blob = await res.blob();
@@ -154,7 +155,7 @@
         URL.revokeObjectURL(url);
 
         showStatus(
-          `Hoàn tất!\n• Công thức Word ban đầu: ${ommlBefore}\n• Đối tượng MathType mới tạo: ${mtAdded}\n• Đã chuẩn hóa Times New Roman ${pt} pt: ${patched} công thức\n• Đã tạo ảnh xem trước rõ nét: ${imgs} ảnh\n• Mã ProgID: ${progids || '(trống)'}`,
+          `Hoàn tất!\n• Công thức Word ban đầu: ${ommlBefore}\n• Đối tượng MathType mới tạo: ${mtAdded}\n• Đã chuẩn hóa Times New Roman ${pt} pt: ${patched} công thức\n• Đã tạo ảnh xem trước rõ nét: ${imgs} ảnh\n• Mã ProgID: ${progids || '(trống)'}${failed ? `\n• Chưa chuyển được (giữ nguyên Word Equation): ${failed} công thức` : ''}`,
           'ok'
         );
       } catch (err) {
