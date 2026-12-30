@@ -1288,3 +1288,6 @@ async def compare_docx(file: UploadFile = File(...)):
                         entry["ole"] = _extract_ole2_equation_native(zf.read(op))
                 result["objects"].append(entry)
     return result
+
+    import compare_tool
+compare_tool.register_compare_routes(app)
