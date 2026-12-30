@@ -1,7 +1,7 @@
 """Dan trang cong thuc va xuat anh xem truoc WMF (vector) giong cach MathType lam.
 
-Chu duoc ghi bang lenh ve chu (Times New Roman / Symbol cua may mo file), cac net
-phan so, can, ngoac la da giac vector. Khong co anh diem nen phong to van net.
+Chu va ngoac don dong dung glyph that cua Times New Roman / Symbol (giong MathType 7.4),
+cac net phan so, can, ngoac cao la da giac khep kin muot khong gap khuc.
 """
 import math
 import struct
@@ -64,19 +64,50 @@ def rect(x0, y0, x1, y1):
     return ("p", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 
 
-def stroke(points, width):
-    """Bien duong gap khuc thanh cac da giac dac co be day `width`."""
-    ops = []
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        dx, dy = x1 - x0, y1 - y0
-        n = math.hypot(dx, dy) or 1.0
-        ox, oy = -dy / n * width / 2, dx / n * width / 2
-        ex, ey = dx / n * width * 0.25, dy / n * width * 0.25
-        ops.append(("p", [
-            (x0 - ex + ox, y0 - ey + oy), (x1 + ex + ox, y1 + ey + oy),
-            (x1 + ex - ox, y1 + ey - oy), (x0 - ex - ox, y0 - ey - oy),
-        ]))
-    return ops
+def _intersect(p1, d1, p2, d2):
+    """Giao diem 2 duong thang p1 + t*d1 va p2 + s*d2."""
+    det = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(det) < 1e-9:
+        return ((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)
+    t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / det
+    return (p1[0] + t * d1[0], p1[1] + t * d1[1])
+
+
+def _cubic(p0, p1, p2, p3, n=12):
+    pts = []
+    for k in range(n + 1):
+        t = k / n
+        mt = 1.0 - t
+        x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+        y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+        pts.append((x, y))
+    return pts
+
+
+def _ribbon(pts, half_w, taper=0.0):
+    """Bien duong cong thanh 1 da giac khep kin muot, co the vuot thon 2 dau."""
+    n = len(pts)
+    if n < 2:
+        return []
+    left, right = [], []
+    for i, (x, y) in enumerate(pts):
+        if i == 0:
+            tx, ty = pts[1][0] - x, pts[1][1] - y
+        elif i == n - 1:
+            tx, ty = x - pts[i - 1][0], y - pts[i - 1][1]
+        else:
+            tx, ty = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
+        ln = math.hypot(tx, ty) or 1.0
+        nx, ny = -ty / ln, tx / ln
+        u = 2.0 * i / (n - 1) - 1.0
+        hw = half_w * (1.0 - taper * u * u)
+        left.append((x + hw * nx, y + hw * ny))
+        right.append((x - hw * nx, y - hw * ny))
+    return [("p", left + right[::-1])]
+
+
+def _curve(n, fx, fy):
+    return [(fx(k / n), fy(k / n)) for k in range(n + 1)]
 
 
 # ── Ky tu ────────────────────────────────────────────────────────────────────
@@ -120,30 +151,38 @@ def glyph(face, code, size):
     adv, asc, desc = m or default
     k = size / 1000.0
     w = adv * k
-    return Box(w, max(asc, 0) * k, max(desc, 0) * k, [("t", 0.0, 0.0, face, size, raw, w)])
+    return Box(w, max(asc, 0) * k, max(desc, 0) * k, [("t", 0.0, 0.0, face, size, raw, w, 0.0)])
 
 
 def drawn_symbol(ch, size):
-    """Ky hieu khong co trong font Symbol: ve truc tiep bang vector."""
-    lw = 0.052 * size
+    """Ky hieu khong co trong font Symbol: ve bang da giac lien net sac sao."""
+    lw = 0.044 * size
     if ch == "∥":
-        b = Box(0.46 * size, 0.70 * size, 0.04 * size)
-        for x in (0.15, 0.31):
-            b.ops += stroke([(x * size, -0.68 * size), (x * size, 0.02 * size)], lw)
+        b = Box(0.44 * size, 0.70 * size, 0.04 * size)
+        for x in (0.14, 0.30):
+            b.ops.append(rect(x * size - lw / 2, -0.68 * size, x * size + lw / 2, 0.02 * size))
     elif ch == "△":
         b = Box(0.76 * size, 0.68 * size, 0)
-        b.ops += stroke([(0.06 * size, -0.02 * size), (0.38 * size, -0.64 * size),
-                         (0.70 * size, -0.02 * size), (0.06 * size, -0.02 * size)], lw)
+        # 3 canh hinh thang khop goc nhon tuyet doi, khong loi dau
+        o0, o1, o2 = (0.05 * size, 0.0), (0.38 * size, -0.66 * size), (0.71 * size, 0.0)
+        i0, i1, i2 = (0.13 * size, -lw), (0.38 * size, -0.66 * size + 2.1 * lw), (0.63 * size, -lw)
+        b.ops += [
+            ("p", [o0, o1, i1, i0]),
+            ("p", [o1, o2, i2, i1]),
+            ("p", [o2, o0, i0, i2]),
+        ]
     elif ch == "⋮":
         b = Box(0.30 * size, 0.66 * size, 0)
-        for y in (0.08, 0.32, 0.56):
-            r = 0.048 * size
-            b.ops.append(rect(0.15 * size - r, -y * size - r, 0.15 * size + r, -y * size + r))
+        r = 0.046 * size
+        for y in (0.08, 0.33, 0.58):
+            pts = [(0.15 * size + r * math.cos(2 * math.pi * k / 8),
+                    -y * size + r * math.sin(2 * math.pi * k / 8)) for k in range(8)]
+            b.ops.append(("p", pts))
     elif ch == "∽":
         b = Box(0.66 * size, 0.45 * size, 0)
-        pts = [((0.07 + 0.52 * k / 16) * size, -(AXIS + 0.09 * math.sin(2 * math.pi * k / 16)) * size)
-               for k in range(17)]
-        b.ops += stroke(pts, lw)
+        pts = [((0.06 + 0.54 * k / 24) * size, -(AXIS + 0.085 * math.sin(2 * math.pi * k / 24)) * size)
+               for k in range(25)]
+        b.ops += _ribbon(pts, 0.025 * size, taper=0.35)
     else:
         return None
     return b
@@ -156,13 +195,13 @@ def double_struck(letter, size):
              "Z": (0.17, 0.03, 0.55, 0.62), "Q": (0.21, 0.16, 0.21, 0.52),
              "C": (0.20, 0.16, 0.20, 0.52)}
     x0, y0, x1, y1 = lines[letter]
-    b.ops += stroke([(x0 * size, -y0 * size), (x1 * size, -y1 * size)], 0.035 * size)
+    b.ops += _ribbon([(x0 * size, -y0 * size), (x1 * size, -y1 * size)], 0.018 * size)
     return b
 
 
 # ── Cau truc (hieu chinh theo thong so MathType 7.4) ─────────────────────────
 def fraction(num, den, size):
-    lw = 0.050 * size
+    lw = 0.048 * size
     pad = 0.08 * size          # 8% overhang chuan trong EQN_PREFS cua MathType
     outer = 0.04 * size
     inner = max(num.w, den.w) + 2 * pad
@@ -170,13 +209,11 @@ def fraction(num, den, size):
     axis = -AXIS * size
     b.ops.append(rect(outer, axis - lw / 2, outer + inner, axis + lw / 2))
 
-    # Duong co so tu/mau do truc tiep tu image2.wmf (+0.38 em va -1.03 em tu gach)
     num_y = axis - max(0.38 * size, num.d + 0.10 * size)
     den_y = axis + max(1.03 * size, den.a + 0.18 * size)
     b.put(num, outer + (inner - num.w) / 2, num_y)
     b.put(den, outer + (inner - den.w) / 2, den_y)
 
-    # Khung dong chuan cua tu va mau de phan so cao dung 31 pt (pos=-24)
     b.a = max(b.a, max(num.a, 0.88 * size) - num_y)
     b.d = max(b.d, max(den.d, 0.16 * size) + den_y)
     b.w = inner + 2 * outer
@@ -184,27 +221,70 @@ def fraction(num, den, size):
 
 
 def root(rad, index, size):
-    lw = 0.050 * size
-    rad_a = max(rad.a, 0.76 * size)
-    rad_d = max(rad.d, 0.14 * size)
-    top = -(rad_a + (0.24 if rad_a > 1.2 * size else 0.32) * size)
-    bot = rad_d + 0.10 * size
+    """Dau can 1 da giac 10 dinh khep kin lien mach (net thanh - net dam kieu TeX/MathType)."""
+    t = 0.042 * size           # be day gach ngang tren dau
+    u = 0.036 * size           # be day net xien di len (manh)
+    d = 0.088 * size           # be day net di xuong (dam)
+    ws = 0.032 * size          # be day moc nho ben trai
+
+    rad_a = max(rad.a, 0.68 * size)
+    rad_d = max(rad.d, 0.08 * size)
+    top = -(rad_a + (0.16 if rad_a < 1.2 * size else 0.19) * size)
+    bot = rad_d + 0.06 * size
     h = bot - top
-    hook = 0.50 * size
+    hook = min(0.76 * size, 0.54 * size + 0.045 * h)
+
     x0 = 0.0
     if index is not None:
-        x0 = max(0.0, index.w - 0.26 * size)
+        x0 = max(0.0, index.w - 0.24 * size)
+
+    y_knee = bot - min(0.44 * h, 0.48 * size)
+    x_bot = x0 + 0.34 * size
+    x_top = x0 + hook
+    pad_l, pad_r = 0.08 * size, 0.09 * size
+    bar_end = x_top + pad_l + rad.w + pad_r
+
+    # 1. Net manh di len (up_left qua T_left; up_right dich phai 1 doan u)
+    dx_u, dy_u = x_top - x_bot, top - bot
+    ln_u = math.hypot(dx_u, dy_u) or 1.0
+    ux, uy = dx_u / ln_u, dy_u / ln_u
+    nx_r, ny_r = -uy, ux       # phap tuyen huong phai/duoi
+    t_left = (x_top, top)
+    ur0 = (x_top + u * nx_r, top + u * ny_r)
+    t_right = (ur0[0] + (top + t - ur0[1]) / uy * ux, top + t)
+    b_out = (ur0[0] + (bot - ur0[1]) / uy * ux, bot)
+
+    # 2. Net dam di xuong (down_left tu K_bot -> B_out; down_right dich phai 1 doan d)
+    k_bot = (x0 + 0.12 * size, y_knee + 0.04 * size)
+    dx_d, dy_d = b_out[0] - k_bot[0], b_out[1] - k_bot[1]
+    ln_d = math.hypot(dx_d, dy_d) or 1.0
+    dux, duy = dx_d / ln_d, dy_d / ln_d
+    nd_x, nd_y = duy, -dux     # phap tuyen huong phai/tren
+    k_top = (k_bot[0] + d * nd_x, k_bot[1] + d * nd_y)
+    b_in = _intersect(k_top, (dux, duy), t_left, (ux, uy))
+    if not (y_knee < b_in[1] < bot):
+        b_in = (b_out[0] - u, bot - 0.18 * size)
+
+    # 3. Moc nho ben trai (S_top -> K_top, canh duoi song song cach ws)
+    s_top = (x0 + 0.02 * size, y_knee + 0.10 * size)
+    sx, sy = k_top[0] - s_top[0], k_top[1] - s_top[1]
+    ln_s = math.hypot(sx, sy) or 1.0
+    sux, suy = sx / ln_s, sy / ln_s
+    ns_x, ns_y = -suy, sux     # phap tuyen huong phai/duoi
+    s_bot = (s_top[0] + ws * ns_x, s_top[1] + ws * ns_y)
+    k_inner = _intersect(s_bot, (sux, suy), k_bot, (dux, duy))
+
+    poly = [
+        s_top, k_top, b_in, t_left,
+        (bar_end, top), (bar_end, top + t),
+        t_right, b_out, k_inner, s_bot,
+    ]
     b = Box()
-    y_tick = bot - min(h * 0.45, 0.54 * size)
-    b.ops += stroke([(x0 + 0.03 * size, y_tick + 0.06 * size), (x0 + 0.14 * size, y_tick)], lw)
-    b.ops += stroke([(x0 + 0.14 * size, y_tick), (x0 + 0.28 * size, bot - lw)], lw * 2.0)
-    b.ops += stroke([(x0 + 0.28 * size, bot - lw), (x0 + hook, top + lw / 2)], lw)
-    bar_end = x0 + hook + 0.08 * size + rad.w + 0.09 * size
-    b.ops.append(rect(x0 + hook - lw / 2, top, bar_end, top + lw))
+    b.ops.append(("p", poly))
     b.a, b.d = -top, bot
-    b.put(rad, x0 + hook + 0.08 * size, 0)
+    b.put(rad, x_top + pad_l, 0)
     if index is not None:
-        b.put(index, x0 + 0.26 * size - index.w, y_tick - 0.08 * size - index.d)
+        b.put(index, x0 + 0.25 * size - index.w, y_knee - 0.09 * size - index.d)
     b.w = bar_end + 0.05 * size
     return b
 
@@ -217,7 +297,6 @@ def scripts(base, sub, sup, size, italic_base=False):
     x_sub = base.w + (0.015 if italic_base else 0.035) * size
     tall = base.a > 0.90 * size
     deep = base.d > 0.35 * size
-    # 45% superscript height, 25% subscript depth (chuan EQN_PREFS MathType)
     y_sup = -max(0.45 * size, base.a - 0.30 * size if tall else 0)
     y_sub = max(0.25 * size, base.d - 0.04 * size if deep else 0)
     if sup is not None and sub is not None:
@@ -237,86 +316,161 @@ def scripts(base, sub, sup, size, italic_base=False):
     return b
 
 
-def _curve(n, fx, fy):
-    return [(fx(k / n), fy(k / n)) for k in range(n + 1)]
+def _symbol_fence(ch, mid_y, ink_h, size):
+    """Dung glyph that cua font Symbol (co gian theo chieu doc, giu than manh) giong MathType."""
+    code = {"(": 0x28, ")": 0x29, "[": 0x5B, "]": 0x5D, "{": 0x7B, "}": 0x7D}[ch]
+    font_h = ink_h / 0.864
+    base_y = mid_y + 0.241 * font_h
+    adv = FM.S[code][0] * size / 1000.0
+    lf_w = 0.59 * size         # 227 don vi o co 12pt — khop nguyen byte MathType 7.4
+    half = ink_h / 2.0
+    return Box(adv, -(mid_y - half), mid_y + half,
+               [("t", 0.0, base_y, "S", font_h, bytes([code]), adv, lf_w)])
+
+
+def _tall_brace(ch, top, bot, size):
+    """Ngoac nhon cao { } dang 1 da giac khep kin Bezier muot, dau thon, mui nhon."""
+    h = bot - top
+    mid = (top + bot) / 2.0
+    w = min(0.46 * size, 0.30 * size + 0.020 * h)
+    st = 0.060 * size          # than doc
+    tt = 0.018 * size          # hai dau vuot manh
+    r = min(0.50 * w, 0.22 * h, max(0.05 * size, h / 4.0 - 0.04 * size))
+
+    x_tip_l = 0.06 * w
+    x_tip_r = x_tip_l + 0.85 * st
+    x_sl = 0.46 * w - st / 2.0
+    x_sr = 0.46 * w + st / 2.0
+    x_end = 0.96 * w
+
+    outer = (
+        _cubic((x_end, top), (x_sl, top), (x_sl, top + 0.42 * r), (x_sl, top + r), 10)
+        + _cubic((x_sl, mid - r), (x_sl, mid - 0.34 * r),
+                 (x_sl - 0.35 * (x_sl - x_tip_l), mid - 0.03 * r), (x_tip_l, mid), 10)
+        + _cubic((x_tip_l, mid), (x_sl - 0.35 * (x_sl - x_tip_l), mid + 0.03 * r),
+                 (x_sl, mid + 0.34 * r), (x_sl, mid + r), 10)
+        + _cubic((x_sl, bot - r), (x_sl, bot - 0.42 * r), (x_sl, bot), (x_end, bot), 10)
+    )
+    inner = (
+        _cubic((x_end, top + tt), (x_sr + 0.14 * (x_end - x_sr), top + tt),
+               (x_sr, top + 0.46 * r), (x_sr, top + r), 10)
+        + _cubic((x_sr, mid - r), (x_sr, mid - 0.28 * r),
+                 (x_tip_r + 0.28 * (x_sr - x_tip_r), mid), (x_tip_r, mid), 10)
+        + _cubic((x_tip_r, mid), (x_tip_r + 0.28 * (x_sr - x_tip_r), mid),
+                 (x_sr, mid + 0.28 * r), (x_sr, mid + r), 10)
+        + _cubic((x_sr, bot - r), (x_sr, bot - 0.46 * r),
+                 (x_sr + 0.14 * (x_end - x_sr), bot - tt), (x_end, bot - tt), 10)
+    )
+    pts = outer + inner[::-1]
+    if ch == "}":
+        pts = [(w - x, y) for x, y in pts]
+    return Box(w, -top, bot, [("p", pts)])
 
 
 def _delim(ch, top, bot, size):
     h = bot - top
-    lw = 0.048 * size
-    mid = (top + bot) / 2
+    mid = (top + bot) / 2.0
     if ch in "()":
-        w = min(0.42 * size, 0.23 * size + 0.032 * h)
-        sign = 1 if ch == "(" else -1
-        x0 = w * (0.86 if ch == "(" else 0.14)
-        depth = w * 0.66
-        outer = _curve(28, lambda t: x0 - sign * depth * math.sin(math.pi * t) ** 0.75,
+        w = min(0.45 * size, 0.24 * size + 0.028 * h)
+        st = 0.064 * size      # than giua day vua
+        tt = 0.014 * size      # hai dau vuot nhon tinh te
+        x_end = 0.88 * w
+        depth = 0.74 * w
+        outer = _curve(36, lambda t: x_end - depth * (math.sin(math.pi * t) ** 0.52),
                        lambda t: top + h * t)
-        inner = _curve(28, lambda t: x0 - sign * depth * math.sin(math.pi * t) ** 0.75
-                       + sign * (0.022 * size + 0.048 * size * math.sin(math.pi * t) ** 0.6),
+        inner = _curve(36, lambda t: x_end - (depth - st) * (math.sin(math.pi * t) ** 0.64)
+                       + tt * (1.0 - math.sin(math.pi * t)),
                        lambda t: top + h * t)
-        return Box(w, -top, bot, [("p", outer + inner[::-1])])
+        pts = outer + inner[::-1]
+        if ch == ")":
+            pts = [(w - x, y) for x, y in pts]
+        return Box(w, -top, bot, [("p", pts)])
     if ch in "[]⌊⌋⌈⌉":
-        w = 0.27 * size
+        lw_v = 0.046 * size
+        lw_h = 0.036 * size
+        w = 0.28 * size
         left = ch in "[⌊⌈"
         xs = w * (0.34 if left else 0.66)
         xe = w * (0.94 if left else 0.06)
-        ops = [rect(xs - lw / 2, top, xs + lw / 2, bot)]
+        ops = [rect(xs - lw_v / 2, top, xs + lw_v / 2, bot)]
         if ch not in "⌊⌋":
-            ops.append(rect(min(xs, xe), top, max(xs, xe), top + lw))
+            ops.append(rect(min(xs, xe), top, max(xs, xe), top + lw_h))
         if ch not in "⌈⌉":
-            ops.append(rect(min(xs, xe), bot - lw, max(xs, xe), bot))
+            ops.append(rect(min(xs, xe), bot - lw_h, max(xs, xe), bot))
         return Box(w, -top, bot, ops)
     if ch in "|‖":
-        xs = (0.12,) if ch == "|" else (0.09, 0.23)
-        w = (0.24 if ch == "|" else 0.34) * size
+        lw = 0.040 * size
+        xs = (0.10,) if ch == "|" else (0.09, 0.23)
+        w = (0.20 if ch == "|" else 0.32) * size
         return Box(w, -top, bot, [rect(x * size - lw / 2, top, x * size + lw / 2, bot) for x in xs])
     if ch in "{}":
-        w = min(0.46 * size, 0.32 * size + 0.025 * h)
-        r = min(w * 0.45, h / 4)
-        xm, xe, xt = 0.52 * w, 0.90 * w, 0.14 * w
-        if ch == "}":
-            xm, xe, xt = w - xm, w - xe, w - xt
-        def quad(p0, p1, p2):
-            return [((1 - t) ** 2 * p0[0] + 2 * t * (1 - t) * p1[0] + t * t * p2[0],
-                     (1 - t) ** 2 * p0[1] + 2 * t * (1 - t) * p1[1] + t * t * p2[1])
-                    for t in (i / 10 for i in range(11))]
-        pts = (quad((xe, top), (xm, top), (xm, top + r)) + quad((xm, mid - r), (xm, mid), (xt, mid))
-               + quad((xt, mid), (xm, mid), (xm, mid + r)) + quad((xm, bot - r), (xm, bot), (xe, bot)))
-        return Box(w, -top, bot, stroke(pts, lw * 1.1))
+        return _tall_brace(ch, top, bot, size)
     if ch in "⟨⟩":
         w = 0.30 * size
-        a, z = (0.85, 0.2) if ch == "⟨" else (0.15, 0.8)
-        return Box(w, -top, bot, stroke([(a * w, top), (z * w, mid), (a * w, bot)], lw))
+        a, z = (0.86, 0.16) if ch == "⟨" else (0.14, 0.84)
+        return Box(w, -top, bot, _ribbon([(a * w, top), (z * w, mid), (a * w, bot)], 0.022 * size))
     return glyph("R", ch, size)
 
 
 def fenced(body, beg, end, size):
     axis = -AXIS * size
-    # Ban chieu cao toi thieu 0.77 em -> ngoac don dong cao 20pt, pos=-14 giong MathType
-    half = max(body.a + axis, body.d - axis, 0.77 * size)
-    extra = 0.06 * size if half > 0.82 * size else 0.0
-    top, bot = axis - half - extra, axis + half + extra
+    tall = body.a > 0.96 * size or body.d > 0.42 * size
+
+    # Dau gia tri tuyet doi | | va chuan || ||: bam sat chieu cao bieu thuc, net manh
+    if (beg in ("", "|", "‖")) and (end in ("", "|", "‖")) and (beg or end):
+        if tall:
+            half = max(body.a + axis, body.d - axis) + 0.07 * size
+            top, bot = axis - half, axis + half
+        else:
+            top = min(-body.a, -0.70 * size) - 0.07 * size
+            bot = max(body.d, 0.14 * size) + 0.07 * size
+        parts = []
+        if beg:
+            parts.append(_delim(beg, top, bot, size))
+            parts.append(space(0.055 * size))
+        parts.append(body)
+        if end:
+            parts.append(space(0.055 * size))
+            parts.append(_delim(end, top, bot, size))
+        return hbox(parts)
+
+    # Ngoac (), [], {}
+    if not tall and (beg in ("", "(", "[", "{")) and (end in ("", ")", "]", "}")):
+        # Dung glyph that cua font Symbol giong het MathType 7.4
+        half = max(body.a + axis, body.d - axis, 0.48 * size) + 0.08 * size
+        ink_h = 2.0 * half
+        parts = []
+        if beg:
+            parts.append(_symbol_fence(beg, axis, ink_h, size))
+            parts.append(space((0.08 if beg in "{[" and not end else 0.03) * size))
+        parts.append(body)
+        if end:
+            parts.append(space(0.03 * size))
+            parts.append(_symbol_fence(end, axis, ink_h, size))
+        return hbox(parts)
+
+    half = max(body.a + axis, body.d - axis, 0.65 * size) + 0.07 * size
+    top, bot = axis - half, axis + half
     parts = []
     if beg:
         parts.append(_delim(beg, top, bot, size))
-        parts.append(space((0.10 if beg in "{[" and not end else 0.03) * size))
+        parts.append(space((0.10 if beg in "{[" and not end else 0.04) * size))
     parts.append(body)
     if end:
-        parts.append(space(0.03 * size))
+        parts.append(space(0.04 * size))
         parts.append(_delim(end, top, bot, size))
     return hbox(parts)
 
 
 def over_mark(body, kind, size):
-    """Gach tren, gach duoi, mu goc, cung, vec-to."""
-    lw = 0.048 * size
+    """Gach tren, gach duoi, mu goc, cung, vec-to — ve bang da giac khep kin muot."""
+    lw = 0.044 * size
     w = max(body.w, 0.45 * size)
     b = Box(w)
     b.put(body, (w - body.w) / 2, 0)
-    top = -max(body.a, 0.48 * size) - 0.10 * size
+    top = -max(body.a, 0.48 * size) - 0.09 * size
     if kind == "under":
-        y = body.d + 0.10 * size
+        y = body.d + 0.09 * size
         b.ops.append(rect(0, y, w, y + lw))
         b.d = y + lw
         return b
@@ -326,16 +480,27 @@ def over_mark(body, kind, size):
         return b
     rise = 0.20 * size
     if kind == "hat":
-        pts = [(0.03 * w, top), (0.5 * w, top - rise), (0.97 * w, top)]
+        # Mu goc 6 dinh khop dinh nhon sac net
+        x0, xm, x1 = 0.03 * w, 0.50 * w, 0.97 * w
+        b.ops.append(("p", [
+            (x0, top), (xm, top - rise - lw), (x1, top),
+            (x1 - 0.6 * lw, top + 0.6 * lw), (xm, top - rise + 0.2 * lw), (x0 + 0.6 * lw, top + 0.6 * lw),
+        ]))
     elif kind == "arc":
-        pts = _curve(20, lambda t: w * (0.02 + 0.96 * t), lambda t: top - rise * math.sin(math.pi * t) ** 0.6)
+        pts = _curve(24, lambda t: w * (0.02 + 0.96 * t),
+                     lambda t: top - rise * math.sin(math.pi * t) ** 0.62)
+        b.ops += _ribbon(pts, 0.023 * size, taper=0.45)
     elif kind == "tilde":
-        pts = _curve(20, lambda t: w * (0.08 + 0.84 * t), lambda t: top - rise / 2 * (1 + math.sin(2 * math.pi * t)))
+        pts = _curve(24, lambda t: w * (0.06 + 0.88 * t),
+                     lambda t: top - rise / 2 * (1 + math.sin(2 * math.pi * t)))
+        b.ops += _ribbon(pts, 0.023 * size, taper=0.50)
     else:  # vec
         y = top - rise / 2
-        b.ops += stroke([(0.02 * w, y), (w - 0.02 * size, y)], lw)
-        pts = [(w - 0.17 * size, y - 0.09 * size), (w, y), (w - 0.17 * size, y + 0.09 * size)]
-    b.ops += stroke(pts, lw)
+        ah = 0.16 * size
+        b.ops.append(rect(0.02 * w, y - lw / 2, w - 0.65 * ah, y + lw / 2))
+        b.ops.append(("p", [
+            (w - ah, y - 0.095 * size), (w, y), (w - ah, y + 0.095 * size), (w - 0.68 * ah, y),
+        ]))
     b.a = -top + rise + lw
     return b
 
@@ -348,7 +513,6 @@ def grid(rows, aligns, size):
     ys, y = [], 0.0
     for i, (a, d) in enumerate(heights):
         if i:
-            # 150% gian dong ma tran chuan MathType
             y += max(1.50 * size, heights[i - 1][1] + a + 0.36 * size)
         ys.append(y)
     shift = -AXIS * size - (ys[-1] + heights[-1][1] - heights[0][0]) / 2
@@ -421,11 +585,11 @@ def to_wmf(box):
             pts = b"".join(struct.pack("<hh", X(x), Y(y)) for x, y in op[1])
             recs.append(_rec(0x0324, struct.pack("<H", len(op[1])) + pts))
             continue
-        _, x, y, face, size, raw, adv = op
-        key = (face, round(size, 2))
+        _, x, y, face, size, raw, adv, lf_w = op
+        key = (face, round(size, 2), round(lf_w, 2))
         if key not in fonts:
             name, charset, italic, weight, _tab = _FACES[face]
-            lf = struct.pack("<hhhhhBBBBBBBB", -u(size), 0, 0, 0, weight, italic, 0, 0,
+            lf = struct.pack("<hhhhhBBBBBBBB", -u(size), u(lf_w), 0, 0, weight, italic, 0, 0,
                              charset, 0, 0, 0, 0)
             recs.append(_rec(0x02FB, lf + name.encode("ascii") + b"\x00"))
             fonts[key] = nobj
