@@ -665,9 +665,12 @@ def render_preview(row, font_pt):
     """Tra ve (wmf_bytes, rong_pt, cao_pt, phan_duoi_pt)."""
     s = float(font_pt)
     box = layout(row, s, s)
-    # Khung dong toi thieu cua dong cong thuc MathType (khop 14pt, pos=-6)
+    # Khung dong toi thieu cua dong cong thuc MathType (khop 14pt, pos=-6; co descender -> pos=-10)
     box.a = max(box.a, 0.85 * s)
-    box.d = max(box.d, 0.19 * s)
+    if box.d >= 0.14 * s:
+        box.d = max(box.d, 0.35 * s)
+    else:
+        box.d = max(box.d, 0.19 * s)
     return pv.to_wmf(box)
 
 

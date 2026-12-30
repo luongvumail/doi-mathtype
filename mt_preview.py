@@ -210,7 +210,7 @@ def fraction(num, den, size):
     b.ops.append(rect(outer, axis - lw / 2, outer + inner, axis + lw / 2))
 
     num_y = axis - max(0.38 * size, num.d + 0.10 * size)
-    den_y = axis + max(1.03 * size, den.a + 0.18 * size)
+    den_y = axis + max(1.03 * size, den.a + 0.15 * size)
     b.put(num, outer + (inner - num.w) / 2, num_y)
     b.put(den, outer + (inner - den.w) / 2, den_y)
 
@@ -229,8 +229,8 @@ def root(rad, index, size):
 
     rad_a = max(rad.a, 0.68 * size)
     rad_d = max(rad.d, 0.08 * size)
-    top = -(rad_a + (0.16 if rad_a < 1.2 * size else 0.19) * size)
-    bot = rad_d + 0.06 * size
+    top = -(rad_a + (0.26 if rad_a < 1.2 * size else 0.24) * size)
+    bot = rad_d + 0.16 * size
     h = bot - top
     hook = min(0.76 * size, 0.54 * size + 0.045 * h)
 
@@ -422,8 +422,8 @@ def fenced(body, beg, end, size):
             half = max(body.a + axis, body.d - axis) + 0.07 * size
             top, bot = axis - half, axis + half
         else:
-            top = min(-body.a, -0.70 * size) - 0.07 * size
-            bot = max(body.d, 0.14 * size) + 0.07 * size
+            top = min(-body.a, -0.78 * size) - 0.08 * size
+            bot = max(body.d, 0.22 * size) + 0.08 * size
         parts = []
         if beg:
             parts.append(_delim(beg, top, bot, size))
@@ -432,12 +432,16 @@ def fenced(body, beg, end, size):
         if end:
             parts.append(space(0.055 * size))
             parts.append(_delim(end, top, bot, size))
-        return hbox(parts)
+        out = hbox(parts)
+        if not tall:
+            out.a = max(out.a, 0.96 * size)
+            out.d = max(out.d, 0.50 * size)
+        return out
 
     # Ngoac (), [], {}
     if not tall and (beg in ("", "(", "[", "{")) and (end in ("", ")", "]", "}")):
         # Dung glyph that cua font Symbol giong het MathType 7.4
-        half = max(body.a + axis, body.d - axis, 0.48 * size) + 0.08 * size
+        half = max(body.a + axis, body.d - axis, 0.52 * size) + 0.08 * size
         ink_h = 2.0 * half
         parts = []
         if beg:
@@ -447,7 +451,10 @@ def fenced(body, beg, end, size):
         if end:
             parts.append(space(0.03 * size))
             parts.append(_symbol_fence(end, axis, ink_h, size))
-        return hbox(parts)
+        out = hbox(parts)
+        out.a = max(out.a, 0.96 * size)
+        out.d = max(out.d, 0.50 * size)
+        return out
 
     half = max(body.a + axis, body.d - axis, 0.65 * size) + 0.07 * size
     top, bot = axis - half, axis + half

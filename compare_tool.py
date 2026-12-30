@@ -1,4 +1,5 @@
 import base64
+from collections import Counter
 import importlib.metadata
 import io
 import posixpath
@@ -11,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from lxml import etree
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
-MAX_OBJECTS_PER_FILE = 80
+MAX_OBJECTS_PER_FILE = 300
 MAX_MTEF_HEX_BYTES = 3000
 
 MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -976,10 +977,19 @@ def register_compare_routes(app: FastAPI) -> None:
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Một trong 2 file .docx bị hỏng hoặc không hợp lệ.")
 
+        w_p = Counter(o["paragraph_index"] for o in web_rep["objects"])
+        s_p = Counter(o["paragraph_index"] for o in std_rep["objects"])
+        para_mismatches = [
+            {"paragraph_index": p, "web_count": w_p[p], "std_count": s_p[p]}
+            for p in sorted(set(w_p) | set(s_p))
+            if w_p[p] != s_p[p]
+        ]
+
         payload = {
             "mode": "two_file_compare",
             "web": web_rep,
             "std": std_rep,
+            "para_mismatches": para_mismatches,
             "comparison": _build_pair_diffs(web_rep, std_rep),
         }
 
