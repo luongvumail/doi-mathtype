@@ -12,6 +12,13 @@ import font_metrics as FM
 UNITS_PER_PT = 32          # do phan giai toa do trong WMF (khop 2304/72 cua MathType)
 AXIS = 0.25                # truc toan hoc chuan MathType 7.4 (96/384 = 0.25 em)
 
+# Bang do bo sung cho MT Extra (don vi 1/1000 em) de tranh de chu (vd dau ... 0x4C)
+_MTEXTRA = {
+    0x4C: (1000, 350, 0),   # ⋯ (ba cham giua dong)
+    0x4D: (300, 660, 0),    # ⋮ (ba cham doc)
+    0x6D: (549, 645, 0),    # ∓ (tru cong)
+}
+
 _FACES = {
     # key: (ten font, charset, italic, weight, bang do)
     "R": ("Times New Roman", 0, 0, 400, FM.R),
@@ -20,7 +27,7 @@ _FACES = {
     "BI": ("Times New Roman", 0, 1, 700, FM.BI),
     "S": ("Symbol", 2, 0, 400, FM.S),
     "SI": ("Symbol", 2, 1, 400, FM.S),
-    "X": ("MT Extra", 2, 0, 400, {}),
+    "X": ("MT Extra", 2, 0, 400, _MTEXTRA),
     "E": ("Euclid Math Two", 2, 0, 400, {}),
     "VR": ("Times New Roman", 163, 0, 400, FM.R),   # tieng Viet (cp1258)
     "VI": ("Times New Roman", 163, 1, 400, FM.I),
@@ -39,6 +46,8 @@ class Box:
         for op in other.ops:
             if op[0] == "t":
                 self.ops.append(("t", op[1] + x, op[2] + y) + op[3:])
+            elif op[0] == "l":
+                self.ops.append(("l", [(px + x, py + y) for px, py in op[1]], op[2]))
             else:
                 self.ops.append(("p", [(px + x, py + y) for px, py in op[1]]))
         self.a = max(self.a, other.a - y)
@@ -62,6 +71,11 @@ def space(w):
 
 def rect(x0, y0, x1, y1):
     return ("p", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def line(x0, y0, x1, y1, width_pt):
+    """Net ke vector MOVETO/LINETO (luon hien >=1px sac net o moi muc zoom, giong MathType)."""
+    return ("l", [(x0, y0), (x1, y1)], width_pt)
 
 
 def _intersect(p1, d1, p2, d2):
@@ -159,8 +173,9 @@ def drawn_symbol(ch, size):
     lw = 0.044 * size
     if ch == "∥":
         b = Box(0.44 * size, 0.70 * size, 0.04 * size)
+        pw = 0.042 * size
         for x in (0.14, 0.30):
-            b.ops.append(rect(x * size - lw / 2, -0.68 * size, x * size + lw / 2, 0.02 * size))
+            b.ops.append(line(x * size, -0.68 * size, x * size, 0.02 * size, pw))
     elif ch == "△":
         b = Box(0.76 * size, 0.68 * size, 0)
         # 3 canh hinh thang khop goc nhon tuyet doi, khong loi dau
@@ -201,13 +216,13 @@ def double_struck(letter, size):
 
 # ── Cau truc (hieu chinh theo thong so MathType 7.4) ─────────────────────────
 def fraction(num, den, size):
-    lw = 0.048 * size
+    pw = 0.042 * size          # 16 don vi = 0.50pt o co 12pt — khop chuan MathType 7.4
     pad = 0.08 * size          # 8% overhang chuan trong EQN_PREFS cua MathType
     outer = 0.04 * size
     inner = max(num.w, den.w) + 2 * pad
     b = Box()
     axis = -AXIS * size
-    b.ops.append(rect(outer, axis - lw / 2, outer + inner, axis + lw / 2))
+    b.ops.append(line(outer, axis, outer + inner, axis, pw))
 
     num_y = axis - max(0.38 * size, num.d + 0.10 * size)
     den_y = axis + max(1.03 * size, den.a + 0.15 * size)
@@ -279,7 +294,15 @@ def root(rad, index, size):
         (bar_end, top), (bar_end, top + t),
         t_right, b_out, k_inner, s_bot,
     ]
+    spine = [
+        ((s_top[0] + s_bot[0]) / 2.0, (s_top[1] + s_bot[1]) / 2.0),
+        ((k_top[0] + k_inner[0]) / 2.0, (k_top[1] + k_inner[1]) / 2.0),
+        ((b_in[0] + b_out[0]) / 2.0, bot),
+        ((t_left[0] + t_right[0]) / 2.0, top + t / 2.0),
+        (bar_end, top + t / 2.0),
+    ]
     b = Box()
+    b.ops.append(("l", spine, 0.0))    # net khung 1px giong MathType 7.4 de khong bao gio mo
     b.ops.append(("p", poly))
     b.a, b.d = -top, bot
     b.put(rad, x_top + pad_l, 0)
@@ -312,7 +335,7 @@ def scripts(base, sub, sup, size, italic_base=False):
     if sub is not None:
         b.put(sub, x_sub, y_sub)
         right = max(right, x_sub + sub.w)
-    b.w = right + 0.03 * size
+    b.w = right + 0.05 * size
     return b
 
 
@@ -326,6 +349,29 @@ def _symbol_fence(ch, mid_y, ink_h, size):
     half = ink_h / 2.0
     return Box(adv, -(mid_y - half), mid_y + half,
                [("t", 0.0, base_y, "S", font_h, bytes([code]), adv, lf_w)])
+
+
+def _symbol_ext_fence(ch, top, bot, size):
+    """Ghep 3+ manh glyph mo rong chuan cua font Symbol cho ngoac cao () va [] giong MathType 7.4."""
+    spec = {
+        "(": (0xE6, 0xE7, 0xE8, 0.926, 0.293),
+        ")": (0xF6, 0xF7, 0xF8, 0.926, 0.293),
+        "[": (0xE9, 0xEA, 0xEB, 0.926, 0.080),
+        "]": (0xF9, 0xFA, 0xFB, 0.926, 0.080),
+    }[ch]
+    c_tp, c_ex, c_bt, asc_tp, desc_bt = spec
+    adv = FM.S[c_tp][0] * size / 1000.0
+    y_tp = top + asc_tp * size
+    y_bt = bot - desc_bt * size
+    ops = [("t", 0.0, y_tp, "S", size, bytes([c_tp]), adv, 0.0)]
+    span = y_bt - y_tp
+    if span > 0.72 * size:
+        n_mid = max(1, int(math.ceil(span / (0.82 * size))) - 1)
+        for k in range(1, n_mid + 1):
+            ym = y_tp + span * k / (n_mid + 1)
+            ops.append(("t", 0.0, ym, "S", size, bytes([c_ex]), adv, 0.0))
+    ops.append(("t", 0.0, y_bt, "S", size, bytes([c_bt]), adv, 0.0))
+    return Box(adv, -top, bot, ops)
 
 
 def _tall_brace(ch, top, bot, size):
@@ -386,23 +432,24 @@ def _delim(ch, top, bot, size):
             pts = [(w - x, y) for x, y in pts]
         return Box(w, -top, bot, [("p", pts)])
     if ch in "[]⌊⌋⌈⌉":
-        lw_v = 0.046 * size
-        lw_h = 0.036 * size
+        pw = 0.042 * size
         w = 0.28 * size
         left = ch in "[⌊⌈"
         xs = w * (0.34 if left else 0.66)
         xe = w * (0.94 if left else 0.06)
-        ops = [rect(xs - lw_v / 2, top, xs + lw_v / 2, bot)]
+        pts = []
         if ch not in "⌊⌋":
-            ops.append(rect(min(xs, xe), top, max(xs, xe), top + lw_h))
+            pts.append((xe, top))
+        pts.append((xs, top))
+        pts.append((xs, bot))
         if ch not in "⌈⌉":
-            ops.append(rect(min(xs, xe), bot - lw_h, max(xs, xe), bot))
-        return Box(w, -top, bot, ops)
+            pts.append((xe, bot))
+        return Box(w, -top, bot, [("l", pts, pw)])
     if ch in "|‖":
-        lw = 0.040 * size
+        pw = 0.042 * size      # 16 don vi = 0.50pt o co 12pt — khop chuan MathType 7.4
         xs = (0.10,) if ch == "|" else (0.09, 0.23)
         w = (0.20 if ch == "|" else 0.32) * size
-        return Box(w, -top, bot, [rect(x * size - lw / 2, top, x * size + lw / 2, bot) for x in xs])
+        return Box(w, -top, bot, [line(x * size, top, x * size, bot, pw) for x in xs])
     if ch in "{}":
         return _tall_brace(ch, top, bot, size)
     if ch in "⟨⟩":
@@ -416,21 +463,21 @@ def fenced(body, beg, end, size):
     axis = -AXIS * size
     tall = body.a > 0.96 * size or body.d > 0.42 * size
 
-    # Dau gia tri tuyet doi | | va chuan || ||: bam sat chieu cao bieu thuc, net manh
+    # Dau gia tri tuyet doi | | va chuan || ||: net ke vector MOVETO/LINETO chuan MathType 7.4
     if (beg in ("", "|", "‖")) and (end in ("", "|", "‖")) and (beg or end):
         if tall:
             half = max(body.a + axis, body.d - axis) + 0.07 * size
             top, bot = axis - half, axis + half
         else:
-            top = min(-body.a, -0.78 * size) - 0.08 * size
-            bot = max(body.d, 0.22 * size) + 0.08 * size
+            top = min(-body.a - 0.07 * size, -0.85 * size)
+            bot = max(body.d + 0.07 * size, 0.35 * size)
         parts = []
         if beg:
             parts.append(_delim(beg, top, bot, size))
-            parts.append(space(0.055 * size))
+            parts.append(space(0.08 * size))
         parts.append(body)
         if end:
-            parts.append(space(0.055 * size))
+            parts.append(space(0.08 * size))
             parts.append(_delim(end, top, bot, size))
         out = hbox(parts)
         if not tall:
@@ -438,23 +485,39 @@ def fenced(body, beg, end, size):
             out.d = max(out.d, 0.50 * size)
         return out
 
-    # Ngoac (), [], {}
-    if not tall and (beg in ("", "(", "[", "{")) and (end in ("", ")", "]", "}")):
-        # Dung glyph that cua font Symbol giong het MathType 7.4
-        half = max(body.a + axis, body.d - axis, 0.52 * size) + 0.08 * size
+    # Ngoac (), [], {}: uu tien glyph that cua font Symbol (1 dong, co mu, co can, va phan so cao)
+    if (beg in ("", "(", "[", "{")) and (end in ("", ")", "]", "}")):
+        half = max(body.a + axis, body.d - axis, 0.52 * size) + 0.05 * size
         ink_h = 2.0 * half
-        parts = []
-        if beg:
-            parts.append(_symbol_fence(beg, axis, ink_h, size))
-            parts.append(space((0.08 if beg in "{[" and not end else 0.03) * size))
-        parts.append(body)
-        if end:
-            parts.append(space(0.03 * size))
-            parts.append(_symbol_fence(end, axis, ink_h, size))
-        out = hbox(parts)
-        out.a = max(out.a, 0.96 * size)
-        out.d = max(out.d, 0.50 * size)
-        return out
+        is_single_open_sys = (beg in "{[" and not end) and (body.a > 1.15 * size or body.d > 0.65 * size)
+        if not is_single_open_sys and ink_h <= 1.78 * size:
+            # Dung glyph that cua font Symbol co gian doc (khop h=-507, -615, -692 cua MathType 7.4)
+            parts = []
+            if beg:
+                parts.append(_symbol_fence(beg, axis, ink_h, size))
+                parts.append(space((0.08 if beg in "{[" and not end else 0.035) * size))
+            parts.append(body)
+            if end:
+                parts.append(space(0.035 * size))
+                parts.append(_symbol_fence(end, axis, ink_h, size))
+            out = hbox(parts)
+            out.a = max(out.a, 0.96 * size)
+            out.d = max(out.d, 0.50 * size)
+            return out
+
+        # Ngoac cao () va [] (boc phan so, he 2 dong): ghep glyph mo rong Symbol 0xE6-E8 / 0xE9-EB
+        if (beg in ("", "(", "[")) and (end in ("", ")", "]")):
+            half_t = max(body.a + axis, body.d - axis, 0.95 * size) + 0.08 * size
+            top, bot = axis - half_t, axis + half_t
+            parts = []
+            if beg:
+                parts.append(_symbol_ext_fence(beg, top, bot, size))
+                parts.append(space((0.10 if beg == "[" and not end else 0.04) * size))
+            parts.append(body)
+            if end:
+                parts.append(space(0.04 * size))
+                parts.append(_symbol_ext_fence(end, top, bot, size))
+            return hbox(parts)
 
     half = max(body.a + axis, body.d - axis, 0.65 * size) + 0.07 * size
     top, bot = axis - half, axis + half
@@ -476,14 +539,15 @@ def over_mark(body, kind, size):
     b = Box(w)
     b.put(body, (w - body.w) / 2, 0)
     top = -max(body.a, 0.48 * size) - 0.09 * size
+    pw = 0.042 * size
     if kind == "under":
         y = body.d + 0.09 * size
-        b.ops.append(rect(0, y, w, y + lw))
-        b.d = y + lw
+        b.ops.append(line(0, y + pw / 2, w, y + pw / 2, pw))
+        b.d = y + pw
         return b
     if kind == "bar":
-        b.ops.append(rect(0.02 * size, top - lw, w, top))
-        b.a = -top + lw
+        b.ops.append(line(0.02 * size, top - pw / 2, w, top - pw / 2, pw))
+        b.a = -top + pw
         return b
     rise = 0.20 * size
     if kind == "hat":
@@ -586,9 +650,28 @@ def to_wmf(box):
         _rec(0x012D, struct.pack("<H", 0)),
         _rec(0x012D, struct.pack("<H", 1)),
     ]
-    fonts, nobj, current = {}, 2, None
+    fonts, pens, nobj, cur_font, cur_pen = {}, {}, 2, None, 1
     for op in box.ops:
+        if op[0] == "l":
+            _, pts_f, w_pt = op
+            if len(pts_f) < 2:
+                continue
+            pw = 0 if w_pt <= 0 else max(1, u(w_pt))
+            if pw not in pens:
+                recs.append(_rec(0x02FA, struct.pack("<HhhI", 0, pw, 0, 0)))
+                pens[pw] = nobj
+                nobj += 1
+            if cur_pen != pens[pw]:
+                cur_pen = pens[pw]
+                recs.append(_rec(0x012D, struct.pack("<H", cur_pen)))
+            recs.append(_rec(0x0214, struct.pack("<hh", Y(pts_f[0][1]), X(pts_f[0][0]))))
+            for px, py in pts_f[1:]:
+                recs.append(_rec(0x0213, struct.pack("<hh", Y(py), X(px))))
+            continue
         if op[0] == "p":
+            if cur_pen != 1:
+                cur_pen = 1
+                recs.append(_rec(0x012D, struct.pack("<H", 1)))
             pts = b"".join(struct.pack("<hh", X(x), Y(y)) for x, y in op[1])
             recs.append(_rec(0x0324, struct.pack("<H", len(op[1])) + pts))
             continue
@@ -601,9 +684,9 @@ def to_wmf(box):
             recs.append(_rec(0x02FB, lf + name.encode("ascii") + b"\x00"))
             fonts[key] = nobj
             nobj += 1
-        if current != fonts[key]:
-            current = fonts[key]
-            recs.append(_rec(0x012D, struct.pack("<H", current)))
+        if cur_font != fonts[key]:
+            cur_font = fonts[key]
+            recs.append(_rec(0x012D, struct.pack("<H", cur_font)))
         dx = [u(adv)] + [0] * (len(raw) - 1)
         body = struct.pack("<hhhH", Y(y), X(x), len(raw), 0) + raw + (b"\x00" if len(raw) % 2 else b"")
         recs.append(_rec(0x0A32, body + struct.pack(f"<{len(dx)}h", *dx)))

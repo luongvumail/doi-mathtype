@@ -324,6 +324,16 @@ def _is_text_char(node) -> bool:
     return isinstance(node, Ch) and node.tf == TF_TEXT and node.ch != " "
 
 
+def _is_condition_fence(node) -> bool:
+    """Nhan dien cum dieu kien dang (a != 0), (A, B >= 0), (n thua so a, ...) de giu khoang tho."""
+    if not (isinstance(node, tuple) and node[0] == "fence" and node[1] == "(" and node[2] == ")"):
+        return False
+    for it in node[3]:
+        if isinstance(it, Ch) and (it.ch in _REL or (it.tf == TF_TEXT and it.ch.isalpha())):
+            return True
+    return False
+
+
 def _clean_spaces(row):
     """Loai bo khoang trang thua quanh toan tu/dau cau de MathType tu dan cach chuan."""
     cleaned = []
@@ -402,6 +412,11 @@ def _clean_spaces(row):
             continue
 
         if not has_keep and (_is_op(prev) or _is_op(nxt)):
+            continue
+
+        if _is_condition_fence(nxt):
+            count = max(len(run), 3)
+            out.extend(_make_space("space_keep") for _ in range(min(count, 3)))
             continue
 
         if not explicit_gap:
@@ -538,7 +553,12 @@ def _symbol_box(c, size):
         return pv.double_struck(c.ch, size)
     if c.tf == TF_MTEXTRA:
         drawn = pv.drawn_symbol(c.ch, size)
-        return drawn or pv.glyph("X", c.f8, size)
+        if drawn:
+            return drawn
+        g = pv.glyph("X", c.f8, size)
+        if c.ch == "⋯":
+            return pv.hbox([pv.space(0.08 * size), g, pv.space(0.08 * size)])
+        return g
     if c.tf in (TF_SYMBOL, TF_LCGREEK, TF_UCGREEK):
         drawn = pv.drawn_symbol(c.ch, size)
         if drawn:
@@ -564,19 +584,19 @@ def layout(row, size, full, level=0):
                 if not unary:
                     if level == 0:
                         if node.ch in _REL:
-                            gap = 0.21 * size
+                            gap = 0.23 * size
                         elif node.ch == "⋅":
-                            gap = 0.10 * size
+                            gap = 0.14 * size
                         else:
-                            gap = 0.17 * size
+                            gap = 0.19 * size
                     else:
-                        gap = (0.08 if node.ch in _REL else 0.06) * size
+                        gap = (0.09 if node.ch in _REL else 0.07) * size
                     boxes += [pv.space(gap), box, pv.space(gap)]
                     prev = node
                     continue
 
             if node.tf == TF_FUNCTION and node.ch in ",;" and level == 0:
-                boxes += [box, pv.space(0.16 * size)]
+                boxes += [box, pv.space(0.22 * size)]
                 prev = node
                 continue
 
@@ -661,13 +681,22 @@ def _layout_struct(node, size, full, level):
     raise ValueError(f"nut khong ho tro: {kind}")
 
 
+def _has_line_descender(row) -> bool:
+    for node in row:
+        if isinstance(node, Ch) and node.ch in "gjpqy,;":
+            return True
+        if isinstance(node, Ch) and "\u0323" in unicodedata.normalize("NFD", node.ch):
+            return True
+    return False
+
+
 def render_preview(row, font_pt):
     """Tra ve (wmf_bytes, rong_pt, cao_pt, phan_duoi_pt)."""
     s = float(font_pt)
     box = layout(row, s, s)
     # Khung dong toi thieu cua dong cong thuc MathType (khop 14pt, pos=-6; co descender -> pos=-10)
     box.a = max(box.a, 0.85 * s)
-    if box.d >= 0.14 * s:
+    if _has_line_descender(row):
         box.d = max(box.d, 0.35 * s)
     else:
         box.d = max(box.d, 0.19 * s)
