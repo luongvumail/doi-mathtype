@@ -59,24 +59,12 @@ def quick_inspect(path: Path) -> dict:
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "ok",
-        "engine": "mt_engine_v2",
-        "text_font": mt_engine.TEXT_FONT,
-        "math_font": mt_engine.MATH_SERIF_FONT,
-        "dpi": mt_engine.PREVIEW_DPI,
-    }
+    return {"status": "ok", "engine": "mt_engine_v3", "preview": "wmf"}
 
 
 @app.get("/api/check-tool")
 def check_tool():
-    return {
-        "found": True,
-        "engine": "mt_engine_v2 (pure Python MTEF v5 + full 4-stream OLE2)",
-        "text_font": mt_engine.TEXT_FONT,
-        "math_font": mt_engine.MATH_SERIF_FONT,
-        "dpi": mt_engine.PREVIEW_DPI,
-    }
+    return {"found": True, "engine": "mt_engine_v3 (MTEF v5 + OLE2, anh xem truoc WMF)"}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -159,6 +147,7 @@ async def convert_file(
                 "X-Omml-After": "0",
                 "X-Mt-Added": str(stats["mt_added"]),
                 "X-Unwrapped": str(stats["mt_added"]),
+                "X-Failed": str(stats["errors"]),
                 "X-Images-Added": str(stats["images_added"]),
                 "X-Fonts-Patched": str(stats["mt_added"]),
                 "X-Font-Pt": str(target_pt),

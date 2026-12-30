@@ -1,27 +1,18 @@
-import io
-import math
+"""Chuyen cong thuc Word (OMML) trong file .docx thanh doi tuong MathType (Equation.DSMT4).
+
+Quy trinh:  OMML -> cay trung gian -> (1) MTEF v5 trong OLE  (2) anh xem truoc WMF.
+Hai dau ra cung sinh tu mot cay nen anh xem truoc khop voi noi dung MathType mo ra.
+"""
 import posixpath
 import re
 import struct
+import unicodedata
 import zipfile
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-matplotlib.rcParams["mathtext.fontset"] = "stix"
-matplotlib.rcParams["figure.max_open_warning"] = 0
-
-import numpy as np
 from lxml import etree
-from matplotlib import font_manager as _fm
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
-from PIL import Image, ImageDraw
 
-PREVIEW_DPI = 600
-MAX_PREVIEW_W = 16000
-MAX_PREVIEW_H = 4000
+import mt_preview as pv
 
 MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -32,31 +23,16 @@ R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
-OLE_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject"
-IMG_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+OLE_REL_TYPE = R_NS + "/oleObject"
+IMG_REL_TYPE = R_NS + "/image"
 
 TARGET_XML_RE = re.compile(
     r"^word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$",
     re.IGNORECASE,
 )
 
-_LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
-
-
-def _pick_font(candidates: tuple[str, ...], fallback: str) -> str:
-    avail = {f.name for f in _fm.fontManager.ttflist}
-    for name in candidates:
-        if name in avail:
-            return name
-    return fallback
-
-
-# Font uu tien co du dau tieng Viet cho van ban va gan giong Times New Roman nhat
-TEXT_FONT = _pick_font(("Times New Roman", "Liberation Serif", "DejaVu Serif"), "DejaVu Serif")
-MATH_SERIF_FONT = _pick_font(("Times New Roman", "Liberation Serif", "STIXGeneral", "DejaVu Serif"), "DejaVu Serif")
-
 # ══════════════════════════════════════════════════════════════════════════════
-# 1. BANG MA MTEF v5 (doi chieu truc tiep tu file MathType 7.4 chuan)
+# 1. BANG MA KY TU
 # ══════════════════════════════════════════════════════════════════════════════
 
 TF_TEXT = 1       # Times New Roman (upright)
@@ -193,48 +169,333 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int]] = {
     "Ω": (TF_UCGREEK, 0x03A9, 0x57),
 }
 
-# Cac ky hieu Unicode dac biet de MathType tu anh xa qua MTCode
-_MTCODE_ONLY_SYMBOLS = set("∥△≅∼∽∝∫∑∏√⟨⟩‖≠≤≥⊄⊅")
+# Ky hieu bo sung: (typeface, MTCode, ma font 8-bit)
+_EXACT_CHAR8.update({
+    "∥": (TF_SYMBOL, 0x2225, None),
+    "△": (TF_SYMBOL, 0x25B3, None),
+    "∽": (TF_SYMBOL, 0x223D, None),
+    "≅": (TF_SYMBOL, 0x2245, 0x40),
+    "∼": (TF_SYMBOL, 0x223C, 0x7E),
+    "∝": (TF_SYMBOL, 0x221D, 0xB5),
+    "⊄": (TF_SYMBOL, 0x2284, 0xCB),
+    "′": (TF_SYMBOL, 0x2032, 0xA2),
+    "″": (TF_SYMBOL, 0x2033, 0xB2),
+    "∑": (TF_SYMBOL, 0x2211, 0xE5),
+    "∏": (TF_SYMBOL, 0x220F, 0xD5),
+    "∫": (TF_SYMBOL, 0x222B, 0xF2),
+})
 
-_BB_MAP = {
-    "N": (0x2115, 0x4E),
-    "Z": (0x2124, 0x5A),
-    "Q": (0x211A, 0x51),
-    "R": (0x211D, 0x52),
-    "C": (0x2102, 0x43),
-    "ℕ": (0x2115, 0x4E),
-    "ℤ": (0x2124, 0x5A),
-    "ℚ": (0x211A, 0x51),
-    "ℝ": (0x211D, 0x52),
-    "ℂ": (0x2102, 0x43),
-}
-
-_KNOWN_FUNCS = {
-    "sin", "cos", "tan", "cot", "tg", "cotg", "arcsin", "arccos", "arctan",
+_BB = {"ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℝ": "R", "ℂ": "C"}
+_KNOWN_FUNCS = (
+    "arcsin", "arccos", "arctan", "cotg", "sin", "cos", "tan", "cot", "tg",
     "log", "ln", "lg", "lim", "max", "min", "exp", "det", "mod",
+)
+_ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅"}
+_SPACES = {" ", "\u00a0", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2009", "\u200a", "\u205f"}
+_INVISIBLE = {"\u200b", "\u2061", "\u2062", "\u2063", "\u2064", "&"}
+
+_BIN = set("+−±∓×÷⋅∩∪")
+_REL = set("=≠<>≤≥≈≡≅∼∽∝⇒⇐⇔→←↔∈∉⊂⊆⊃⊇⊄⊥∥")
+
+
+class Ch:
+    """Mot ky tu trong cay cong thuc."""
+    __slots__ = ("ch", "tf", "mtcode", "f8", "style")
+
+    def __init__(self, ch, tf, mtcode, f8=None, style=""):
+        self.ch, self.tf, self.mtcode, self.f8, self.style = ch, tf, mtcode, f8, style
+
+
+def _classify(ch, mode):
+    """mode: 'math' (nghieng), 'plain', 'bold', 'text', 'func', 'bb'."""
+    if mode == "text":
+        return Ch(ch, TF_TEXT, 0x00A0 if ch == " " else ord(ch))
+    if ch in _SPACES:
+        return Ch(" ", TF_MTEXTRA, 0xFFFD, 0x6E)
+    ch = _ALIASES.get(ch, ch)
+    if ch in _BB or (mode == "bb" and ch in "NZQRC"):
+        letter = _BB.get(ch, ch)
+        code = {"N": 0x2115, "Z": 0x2124, "Q": 0x211A, "R": 0x211D, "C": 0x2102}[letter]
+        return Ch(letter, None, code, ord(letter), "bb")
+    if ch in _EXACT_CHAR8:
+        tf, mt, f8 = _EXACT_CHAR8[ch]
+        return Ch(ch, tf, mt, f8)
+    if ch.isdigit():
+        return Ch(ch, TF_NUMBER, ord(ch))
+    if mode == "func":
+        return Ch(ch, TF_FUNCTION, ord(ch))
+    if ch.isascii() and ch.isalpha():
+        tf = {"plain": TF_TEXT, "bold": TF_VECTOR}.get(mode, TF_VARIABLE)
+        return Ch(ch, tf, ord(ch))
+    if ch in ",:;.":
+        return Ch(ch, TF_FUNCTION, ord(ch))
+    if ch in "()[]{}|/":
+        f8 = ord(ch)
+        return Ch(ch, TF_SYMBOL, ord(ch), f8)
+    return Ch(ch, TF_TEXT, ord(ch))
+
+
+def _chars(text, mode):
+    text = "".join(c for c in text if c not in _INVISIBLE or mode == "text")
+    # chu toan hoc Unicode (𝑥, 𝐴, ...) -> chu thuong tuong ung
+    text = "".join(unicodedata.normalize("NFKC", c) if 0x1D400 <= ord(c) <= 0x1D7FF else c for c in text)
+    out, i = [], 0
+    while i < len(text):
+        if mode in ("math", "plain") and text[i].isascii() and text[i].isalpha():
+            fn = next((f for f in _KNOWN_FUNCS if text.startswith(f, i)), None)
+            if fn:
+                out.extend(_classify(c, "func") for c in fn)
+                i += len(fn)
+                continue
+        out.append(_classify(text[i], mode))
+        i += 1
+    return out
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 2. OMML -> CAY TRUNG GIAN
+#    Moi nut la Ch hoac tuple (loai, ...); mot "hang" la list cac nut.
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _m(local):
+    return f"{{{M_NS}}}{local}"
+
+
+def _prop(node, pr, name, default=None):
+    el = node.find(f"{_m(pr)}/{_m(name)}")
+    if el is None:
+        return default
+    return el.get(_m("val"), "")
+
+
+def _on(value):
+    return value is not None and value not in ("0", "off", "false")
+
+
+def _arg(node, name):
+    el = node.find(_m(name))
+    return parse_row(el) if el is not None else []
+
+
+def parse_row(node):
+    row = []
+    for child in node:
+        if not isinstance(child.tag, str):
+            continue
+        row.extend(_parse_node(child))
+    return row
+
+
+_ACCENTS = {
+    "\u0302": "hat", "^": "hat", "ˆ": "hat",
+    "\u0304": "bar", "\u0305": "bar", "¯": "bar", "ˉ": "bar",
+    "\u20d7": "vec", "→": "vec", "\u20d1": "vec",
+    "\u0303": "tilde", "~": "tilde",
+    "\u0311": "arc", "\u23dc": "arc", "⌒": "arc", "⌢": "arc", "\u0361": "arc",
 }
-
-_MT_SPACE_CHARS = {"\u2009", "\u2005", "\u2004", "\u2003", "\u2002", "\u200a", "\u2006"}
-
-_END = b"\x00"
-_LINE = b"\x01\x00"
-_LINE_NULL = b"\x01\x01"
-_SZ_FULL = b"\x0a"
-_SZ_SUB = b"\x0b"
-_SZ_SUB2 = b"\x0c"
+_BIGOPS = "∫∑∏⋃⋂"
 
 
-def _ch_mt(tf: int, mtcode: int) -> bytes:
-    return bytes([0x02, 0x00, tf + 128, mtcode & 0xFF, (mtcode >> 8) & 0xFF])
+def _parse_node(node):
+    ns, local = etree.QName(node).namespace, etree.QName(node).localname
+    if ns != M_NS:
+        # w:ins, w:hyperlink, w:smartTag... boc ben trong cong thuc
+        return [] if local in ("rPr", "del", "moveFrom") else parse_row(node)
+    if local.endswith("Pr") or local == "phant":
+        return []
+    if local == "r":
+        rpr = node.find(_m("rPr"))
+        mode = "math"
+        if rpr is not None:
+            sty = _prop(node, "rPr", "sty")
+            if _on(_prop(node, "rPr", "nor")):
+                mode = "text"
+            elif _prop(node, "rPr", "scr") == "double-struck":
+                mode = "bb"
+            elif sty == "p":
+                mode = "plain"
+            elif sty in ("b", "bi"):
+                mode = "bold"
+        text = "".join(t.text or "" for t in node if etree.QName(t).localname == "t")
+        return _chars(text, mode)
+    if local == "t":
+        return _chars(node.text or "", "math")
+    if local == "f":
+        kind = _prop(node, "fPr", "type", "bar")
+        num, den = _arg(node, "num"), _arg(node, "den")
+        if kind == "lin":
+            return num + _chars("/", "math") + den
+        if kind == "noBar":
+            return [("matrix", [[num], [den]], ["center"])]
+        return [("frac", num, den)]
+    if local == "rad":
+        index = [] if _on(_prop(node, "radPr", "degHide")) else _arg(node, "deg")
+        return [("root", _arg(node, "e"), index or None)]
+    if local in ("sSup", "sSub", "sSubSup", "sPre"):
+        base = _arg(node, "e")
+        sub = _arg(node, "sub") if local != "sSup" else None
+        sup = _arg(node, "sup") if local != "sSub" else None
+        # 90^∘ : MathType viet do bang ky tu ° tren dong, khong dat thanh so mu
+        if local == "sSup" and len(sup) == 1 and isinstance(sup[0], Ch) and sup[0].ch == "°":
+            return base + sup
+        script = ("script", sub or None, sup or None)
+        return [script] + base if local == "sPre" else base + [script]
+    if local == "d":
+        beg = _prop(node, "dPr", "begChr", "(")
+        end = _prop(node, "dPr", "endChr", ")")
+        sep = _prop(node, "dPr", "sepChr", "|")
+        body = []
+        for i, e in enumerate(node.findall(_m("e"))):
+            if i and sep:
+                body += _chars(sep, "plain")
+            body += parse_row(e)
+        return [("fence", beg, end, body)]
+    if local == "m":
+        aligns = []
+        for mc in node.findall(f"{_m('mPr')}/{_m('mcs')}/{_m('mc')}"):
+            count = int(_prop(mc, "mcPr", "count", "1") or 1)
+            aligns += [_prop(mc, "mcPr", "mcJc", "center")] * count
+        rows = [[parse_row(e) for e in mr.findall(_m("e"))] for mr in node.findall(_m("mr"))]
+        rows = [r for r in rows if r]
+        return [("matrix", rows, aligns or ["center"] * max(len(r) for r in rows))] if rows else []
+    if local == "eqArr":
+        rows = [parse_row(e) for e in node.findall(_m("e"))]
+        return [("pile", rows)] if rows else []
+    if local == "func":
+        name = _arg(node, "fName")
+        return name + _arg(node, "e")
+    if local == "nary":
+        op = _prop(node, "naryPr", "chr", "∫") or "∫"
+        lower = [] if _on(_prop(node, "naryPr", "subHide")) else _arg(node, "sub")
+        upper = [] if _on(_prop(node, "naryPr", "supHide")) else _arg(node, "sup")
+        if op in "∫∑∏":
+            return [("big", op, lower or None, upper or None, _arg(node, "e"))]
+        return _chars(op, "math") + [("script", lower or None, upper or None)] + _arg(node, "e")
+    if local in ("limLow", "limUpp"):
+        lim = _arg(node, "lim")
+        return [("lim", _arg(node, "e"), lim if local == "limLow" else None, lim if local == "limUpp" else None)]
+    if local == "acc":
+        ch = _prop(node, "accPr", "chr", "\u0302")
+        kind = _ACCENTS.get(ch)
+        if kind is None:
+            raise ValueError(f"chua ho tro dau mu U+{ord(ch[:1] or ' '):04X}")
+        return [("over", kind, _arg(node, "e"))]
+    if local == "bar":
+        kind = "under" if _prop(node, "barPr", "pos", "bot") == "bot" else "bar"
+        return [("over", kind, _arg(node, "e"))]
+    if local == "groupChr":
+        ch = _prop(node, "groupChrPr", "chr", "\u23df")
+        kind = _ACCENTS.get(ch)
+        if kind is None:
+            raise ValueError("chua ho tro ngoac nhom ngang")
+        return [("over", kind, _arg(node, "e"))]
+    return parse_row(node)
 
 
-def _ch_enc8(tf: int, mtcode: int, font8: int) -> bytes:
-    return bytes([0x02, 0x04, tf + 128, mtcode & 0xFF, (mtcode >> 8) & 0xFF, font8 & 0xFF])
+# ══════════════════════════════════════════════════════════════════════════════
+# 3. CAY -> ANH XEM TRUOC (WMF)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _symbol_box(c, size):
+    if c.style == "bb":
+        return pv.glyph("E", c.f8, size)
+    if c.tf == TF_MTEXTRA:
+        if c.mtcode == 0xFFFD:
+            return pv.space(0.22 * size)
+        drawn = pv.drawn_symbol(c.ch, size)
+        return drawn or pv.glyph("X", c.f8, size)
+    if c.tf in (TF_SYMBOL, TF_LCGREEK, TF_UCGREEK):
+        drawn = pv.drawn_symbol(c.ch, size)
+        if drawn:
+            return drawn
+        if c.f8 is not None:
+            return pv.glyph("SI" if c.tf == TF_LCGREEK else "S", c.f8, size)
+        return pv.glyph("R", c.ch, size)
+    face = {TF_VARIABLE: "I", TF_VECTOR: "B"}.get(c.tf, "R")
+    return pv.glyph(face, c.ch, size)
 
 
-def _tmpl(sel: int, var: int = 0, opts: int = 0) -> bytes:
-    return bytes([0x03, 0x00, sel, var, opts])
+def layout(row, size, full, level=0):
+    boxes = []
+    prev = None          # ky tu / nut dung truoc, de phan biet dau tru mot ngoi
+    for node in row:
+        if isinstance(node, Ch):
+            box = _symbol_box(node, size)
+            if level == 0 and node.tf != TF_TEXT and (node.ch in _REL or node.ch in _BIN):
+                unary = node.ch in "+−±∓" and (
+                    prev is None or (isinstance(prev, Ch) and (prev.ch in _REL or prev.ch in _BIN or prev.ch in "([{,;:")))
+                if not unary:
+                    gap = (0.24 if node.ch in _REL else 0.18) * size
+                    boxes += [pv.space(gap), box, pv.space(gap)]
+                    prev = node
+                    continue
+            if node.tf == TF_FUNCTION and node.ch in ",;" and level == 0:
+                boxes += [box, pv.space(0.16 * size)]
+            else:
+                if node.tf == TF_FUNCTION and node.ch.isalpha():
+                    if isinstance(prev, Ch) and prev.tf != TF_FUNCTION:
+                        boxes.append(pv.space(0.12 * size))
+                elif isinstance(prev, Ch) and prev.tf == TF_FUNCTION and prev.ch.isalpha():
+                    boxes.append(pv.space(0.14 * size))
+                boxes.append(box)
+        elif node[0] == "script":
+            # chi so gan vao hop dung ngay truoc no
+            base = boxes.pop() if boxes else pv.Box()
+            small = full * (7 / 12 if level == 0 else 5 / 12)
+            sub = layout(node[1], small, full, level + 1) if node[1] else None
+            sup = layout(node[2], small, full, level + 1) if node[2] else None
+            boxes.append(pv.scripts(base, sub, sup, size))
+        else:
+            boxes.append(_layout_struct(node, size, full, level))
+        prev = node
+    return pv.hbox(boxes)
 
+
+def _layout_struct(node, size, full, level):
+    kind = node[0]
+    sub = lambda row: layout(row, size, full, level)
+    small = lambda row: layout(row, full * (7 / 12 if level == 0 else 5 / 12), full, level + 1)
+    slot = lambda row: sub(row) if row else pv.Box(0.5 * size, 0.6 * size, 0)
+    if kind == "frac":
+        return pv.fraction(slot(node[1]), slot(node[2]), size)
+    if kind == "root":
+        return pv.root(slot(node[1]), small(node[2]) if node[2] else None, size)
+    if kind == "fence":
+        return pv.fenced(sub(node[3]), node[1], node[2], size)
+    if kind == "matrix":
+        return pv.grid([[sub(c) for c in r] for r in node[1]], node[2], size)
+    if kind == "pile":
+        return pv.grid([[sub(r)] for r in node[1]], ["left"], size)
+    if kind == "over":
+        return pv.over_mark(sub(node[2]), node[1], size)
+    if kind == "big":
+        op = _EXACT_CHAR8[node[1]][2]
+        lo = small(node[2]) if node[2] else None
+        up = small(node[3]) if node[3] else None
+        return pv.hbox([pv.big_operator(op, lo, up, node[1] == "∫", size), pv.space(0.1 * size), sub(node[4])])
+    if kind == "lim":
+        base = sub(node[1])
+        lo = small(node[2]) if node[2] else None
+        up = small(node[3]) if node[3] else None
+        w = max(base.w, lo.w if lo else 0, up.w if up else 0)
+        out = pv.Box(w)
+        out.put(base, (w - base.w) / 2, 0)
+        if lo:
+            out.put(lo, (w - lo.w) / 2, base.d + 0.05 * size + lo.a)
+        if up:
+            out.put(up, (w - up.w) / 2, -base.a - 0.05 * size - up.d)
+        return out
+    raise ValueError(f"nut khong ho tro: {kind}")
+
+
+def render_preview(row, font_pt):
+    """Tra ve (wmf_bytes, rong_pt, cao_pt, phan_duoi_pt)."""
+    return pv.to_wmf(layout(row, float(font_pt), float(font_pt)))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 4. CAY -> MTEF v5
+# ══════════════════════════════════════════════════════════════════════════════
 
 def _build_eqn_prefs(full_pt: int) -> bytes:
     scr_pt = max(5, round(full_pt * 7 / 12))
@@ -264,482 +525,176 @@ def _build_eqn_prefs(full_pt: int) -> bytes:
     return b"\x12\x00\x08" + packed
 
 
-def _m_tag(local: str) -> str:
-    return f"{{{M_NS}}}{local}"
+_END = b"\x00"
+_LINE = b"\x01\x00"
+_LINE_NULL = b"\x01\x01"
+_SIZE = (b"\x0a", b"\x0b", b"\x0c")   # FULL, SUB, SUB2
+_SIZE_SYM = b"\x0d"
+
+_PREAMBLE_FONTS = (
+    b"\x13WinAllBasicCodePages\x00"
+    b"\x11\x05Times New Roman\x00"      # font def 1
+    b"\x11\x03Symbol\x00"               # font def 2
+    b"\x11\x05Courier New\x00"          # font def 3
+    b"\x11\x04MT Extra\x00"             # font def 4
+    b"\x13EuclidMath2\x00"              # encoding 6
+    b"\x11\x06Euclid Math Two\x00"      # font def 5
+)
 
 
-def _m_val(node, child_local: str, default=None):
-    if node is None:
-        return default
-    el = node.find(_m_tag(child_local))
-    if el is None:
-        return default
-    return el.get(_m_tag("val"), default)
+def _char(c):
+    if c.style == "bb":
+        # typeface am = tham chieu FONT_STYLE_DEF thu nhat
+        return struct.pack("<BBBHB", 0x02, 0x04, 0x7F, c.mtcode, c.f8)
+    tf = c.tf + 128
+    if c.f8 is None:
+        return struct.pack("<BBBH", 0x02, 0x00, tf, c.mtcode)
+    return struct.pack("<BBBHB", 0x02, 0x04, tf, c.mtcode, c.f8)
 
 
-class MtefEncoder:
-    def __init__(self, full_pt: int = 12):
-        self.full_pt = full_pt
-        self._euclid_declared = False
+def _tmpl(selector, variation=0):
+    if variation > 0x7F:
+        var = bytes([(variation & 0x7F) | 0x80, variation >> 8])
+    else:
+        var = bytes([variation])
+    return bytes([0x03, 0x00, selector]) + var + b"\x00"
 
-    def encode_omml(self, omml_node) -> bytes:
-        body = self._enc_children(omml_node, depth=0)
-        if not body:
-            return b""
-        # DSMT6 (MathType 6.0) mo muot tren ca MathType 6.9 lan MathType 7.x
-        header = bytes([
-            0x05, 0x01, 0x00, 0x06, 0x00,
-            0x44, 0x53, 0x4D, 0x54, 0x36, 0x00,
-            0x01,  # eqn_opts = 1 (inline)
-        ])
-        preamble = (
-            b"\x13WinAllBasicCodePages\x00"
-            b"\x11\x05Times New Roman\x00"
-            b"\x11\x03Symbol\x00"
-            b"\x11\x05Courier New\x00"
-            b"\x11\x04MT Extra\x00"
-            + _build_eqn_prefs(self.full_pt)
-            + _STD_STYLES
-        )
-        return header + preamble + _SZ_FULL + _LINE + body + _END
 
-    def _cur_size_cmd(self, depth: int) -> bytes:
-        if depth <= 0:
-            return _SZ_FULL
-        if depth == 1:
-            return _SZ_SUB
-        return _SZ_SUB2
+def _line(row, level):
+    return _LINE + _emit(row, level) + _END
 
-    def _enc_bb_char(self, ch: str) -> bytes:
-        mtcode, font8 = _BB_MAP[ch]
-        prefix = b""
-        if not self._euclid_declared:
-            prefix = (
-                b"\x13EuclidMath2\x00"
-                b"\x11\x06Euclid Math Two\x00"
-            )
-            self._euclid_declared = True
-        return prefix + b"\x08\x05\x00" + bytes([
-            0x02, 0x04, 0x7F, mtcode & 0xFF, (mtcode >> 8) & 0xFF, font8
-        ])
 
-    def _enc_children(self, node, depth: int) -> bytes:
-        out = bytearray()
-        for ch in node:
-            out.extend(self._enc_node(ch, depth))
-        return bytes(out)
+def _fence_char(ch, mtcode):
+    return struct.pack("<BBBH", 0x02, 0x00, 22 + 128, mtcode)
 
-    def _enc_node(self, node, depth: int) -> bytes:
-        local = etree.QName(node).localname
-        if local in (
-            "rPr", "fPr", "radPr", "sSupPr", "sSubPr", "sSubSupPr", "naryPr",
-            "dPr", "accPr", "barPr", "funcPr", "mPr", "eqArrPr", "ctrlPr",
-            "argPr", "groupChrPr", "boxPr", "borderBoxPr", "phantPr",
-            "limLowPr", "limUppPr", "oMathParaPr", "sPrePr",
-        ):
-            return b""
-        if local in ("oMath", "oMathPara", "e", "num", "den", "sub", "sup", "deg", "fName", "lim"):
-            return self._enc_children(node, depth)
-        if local == "r":
-            return self._enc_r(node)
-        if local == "t":
-            return self._enc_text(node.text or "", is_normal=False, is_plain=False, is_bold=False, is_bb=False)
-        if local == "f":
-            return self._enc_f(node, depth)
-        if local == "rad":
-            return self._enc_rad(node, depth)
-        if local == "sSup":
-            return self._enc_sup(node, depth)
-        if local == "sSub":
-            return self._enc_sub(node, depth)
-        if local == "sSubSup":
-            return self._enc_subsup(node, depth)
-        if local == "d":
-            return self._enc_d(node, depth)
-        if local == "m":
-            return self._enc_m(node, depth)
-        if local == "eqArr":
-            return self._enc_eqarr(node, depth)
-        if local == "func":
-            return self._enc_func(node, depth)
-        if local == "nary":
-            return self._enc_nary(node, depth)
-        if local == "limLow":
-            return self._enc_lim_low(node, depth)
-        if local == "limUpp":
-            return self._enc_lim_upp(node, depth)
-        if local == "acc":
-            return self._enc_acc(node, depth)
-        if local == "bar":
-            return self._enc_bar(node, depth)
-        if local == "groupChr":
-            return self._enc_group_chr(node, depth)
-        if local in ("box", "borderBox"):
-            e = node.find(_m_tag("e"))
-            return self._enc_children(e, depth) if e is not None else b""
-        if local == "phant":
-            return b""
-        if local == "sPre":
-            sub = node.find(_m_tag("sub"))
-            sup = node.find(_m_tag("sup"))
-            e = node.find(_m_tag("e"))
-            out = b""
-            if sub is not None or sup is not None:
-                sb = self._enc_children(sub, depth + 1) if sub is not None else b""
-                sp = self._enc_children(sup, depth + 1) if sup is not None else b""
-                out += self._wrap_script(sb, sp, depth)
-            if e is not None:
-                out += self._enc_children(e, depth)
-            return out
-        return self._enc_children(node, depth)
 
-    def _enc_r(self, node) -> bytes:
-        rpr = node.find(_m_tag("rPr"))
-        is_normal = False
-        is_plain = False
-        is_bold = False
-        is_bb = False
-        if rpr is not None:
-            is_normal = rpr.find(_m_tag("nor")) is not None
-            sty = _m_val(rpr, "sty")
-            scr = _m_val(rpr, "scr")
-            if sty == "p":
-                is_plain = True
-            elif sty in ("b", "bi"):
-                is_bold = True
-            if scr == "double-struck":
-                is_bb = True
-        raw = "".join(c.text for c in node if etree.QName(c).localname == "t" and c.text)
-        if not raw:
-            return b""
-        return self._enc_text(raw, is_normal, is_plain, is_bold, is_bb)
+# ky tu mo: (selector, ma ngoac trai, ma ngoac phai)
+_FENCES = {
+    ("⟨", "⟩"): (0, 0x2329, 0x232A),
+    ("(", ")"): (1, 0x0028, 0x0029),
+    ("{", "}"): (2, 0x007B, 0x007D),
+    ("[", "]"): (3, 0x005B, 0x005D),
+    ("|", "|"): (4, 0xEC07, 0xEC08),
+    ("‖", "‖"): (5, 0xEC09, 0xEC0A),
+    ("⌊", "⌋"): (6, 0x230A, 0x230B),
+    ("⌈", "⌉"): (7, 0x2308, 0x2309),
+}
 
-    def _enc_text(
-        self, raw: str, is_normal: bool, is_plain: bool, is_bold: bool, is_bb: bool
-    ) -> bytes:
-        out = bytearray()
-        if is_normal:
-            for ch in raw:
-                if ch in _MT_SPACE_CHARS:
-                    out.extend(_ch_enc8(TF_MTEXTRA, 0xFFFD, 0x6E))
-                elif ch == " ":
-                    out.extend(_ch_mt(TF_TEXT, 0x00A0))
-                elif ch in _EXACT_CHAR8 and ord(ch) > 127:
-                    tf, mt, f8 = _EXACT_CHAR8[ch]
-                    out.extend(_ch_enc8(tf, mt, f8))
-                else:
-                    out.extend(_ch_mt(TF_TEXT, ord(ch)))
-            return bytes(out)
+# loai: (selector, variation, MTCode cua dau)
+_OVER = {
+    "bar": (13, 0, None),
+    "under": (12, 0, None),
+    "vec": (31, 0x02, 0x20D7),
+    "tilde": (32, 0, 0x0303),
+    "hat": (33, 0, 0x0302),
+    "arc": (34, 0, 0x2322),
+}
 
-        stripped = raw.strip()
-        if not is_bb and stripped.lower() in _KNOWN_FUNCS and len(stripped) > 1:
-            for ch in raw:
-                if ch == " ":
-                    out.extend(_ch_enc8(TF_MTEXTRA, 0xFFFD, 0x6E))
-                else:
-                    out.extend(_ch_mt(TF_FUNCTION, ord(ch)))
-            return bytes(out)
 
-        for ch in raw:
-            if is_bb and ch in _BB_MAP:
-                out.extend(self._enc_bb_char(ch))
-            elif ch in _BB_MAP and ord(ch) > 127:
-                out.extend(self._enc_bb_char(ch))
-            elif ch in _MT_SPACE_CHARS:
-                out.extend(_ch_enc8(TF_MTEXTRA, 0xFFFD, 0x6E))
-            elif ch == " ":
-                out.extend(_ch_enc8(TF_MTEXTRA, 0xFFFD, 0x6E))
-            elif ch in ("′", "’"):
-                out.extend(_ch_mt(TF_TEXT, 0x0027))
-            elif ch == "″":
-                out.extend(_ch_mt(TF_TEXT, 0x0027))
-                out.extend(_ch_mt(TF_TEXT, 0x0027))
-            elif ch in (",", ":", ";", "."):
-                out.extend(_ch_mt(TF_FUNCTION, ord(ch)))
-            elif ch in ("%", "*", "!", "?"):
-                out.extend(_ch_mt(TF_TEXT, ord(ch)))
-            elif ch in _EXACT_CHAR8:
-                tf, mt, f8 = _EXACT_CHAR8[ch]
-                out.extend(_ch_enc8(tf, mt, f8))
-            elif ch in _MTCODE_ONLY_SYMBOLS:
-                out.extend(_ch_mt(TF_SYMBOL, ord(ch)))
-            elif ch in ("(", ")", "[", "]", "{", "}", "|", "/"):
-                out.extend(_ch_mt(TF_SYMBOL, ord(ch)))
-            elif ch.isdigit():
-                out.extend(_ch_mt(TF_NUMBER, ord(ch)))
-            elif "a" <= ch <= "z" or "A" <= ch <= "Z":
-                if is_bold:
-                    out.extend(_ch_mt(TF_VECTOR, ord(ch)))
-                elif is_plain:
-                    out.extend(_ch_mt(TF_TEXT, ord(ch)))
-                else:
-                    out.extend(_ch_mt(TF_VARIABLE, ord(ch)))
-            elif ord(ch) > 127:
-                out.extend(_ch_mt(TF_TEXT, ord(ch)))
+def _emit(row, level):
+    """Sinh chuoi record cho mot hang, o co chu level (0 = day du)."""
+    out = bytearray()
+    cur = _SIZE[min(level, 2)]
+    nxt = _SIZE[min(level + 1, 2)]
+    for node in row:
+        if isinstance(node, Ch):
+            out += _char(node)
+            continue
+        kind = node[0]
+        if kind == "frac":
+            out += _tmpl(11) + _line(node[1], level) + _line(node[2], level) + _END
+        elif kind == "root":
+            out += _tmpl(10, 1 if node[2] else 0) + _line(node[1], level)
+            out += nxt + (_line(node[2], level + 1) if node[2] else _LINE_NULL) + _END + cur
+        elif kind == "script":
+            sub, sup = node[1], node[2]
+            selector = 29 if sub and sup else (28 if sup else 27)
+            out += _tmpl(selector) + nxt
+            out += _line(sub, level + 1) if sub else _LINE_NULL
+            out += _line(sup, level + 1) if sup else _LINE_NULL
+            out += _END + cur
+        elif kind == "fence":
+            beg, end, body = node[1], node[2], node[3]
+            pair = next((k for k in _FENCES if (beg and beg == k[0]) or (not beg and end == k[1])), None)
+            if pair and (not beg or not end or (beg, end) == pair):
+                selector, left, right = _FENCES[pair]
+                out += _tmpl(selector, (1 if beg else 0) | (2 if end else 0)) + _line(body, level)
+                if beg:
+                    out += _fence_char(beg, left)
+                if end:
+                    out += _fence_char(end, right)
+                out += _END
+            elif beg + end in ("(]", "[)", "[[", "]]", "]["):
+                # khoang / doan nua mo
+                code = {"(": 0, ")": 1, "[": 2, "]": 3}
+                out += _tmpl(9, code[beg] | (code[end] << 4)) + _line(body, level)
+                out += _fence_char(beg, ord(beg)) + _fence_char(end, ord(end)) + _END
+            elif not beg and not end:
+                out += _emit(body, level)
             else:
-                out.extend(_ch_mt(TF_SYMBOL, ord(ch)))
-        return bytes(out)
+                raise ValueError(f"chua ho tro cap ngoac {beg!r} {end!r}")
+        elif kind == "matrix":
+            rows, aligns = node[1], node[2]
+            ncols = max(len(r) for r in rows)
+            if len(rows) > 255 or ncols > 255:
+                raise ValueError("ma tran qua lon")
+            just = {"left": 0, "center": 1, "right": 2}.get(aligns[0] if aligns else "center", 1)
+            out += bytes([0x05, 0x00, 0x01, just, 0x01, len(rows), ncols])
+            out += bytes((2 * (len(rows) + 1) + 7) // 8) + bytes((2 * (ncols + 1) + 7) // 8)
+            for r in rows:
+                for i in range(ncols):
+                    out += _line(r[i] if i < len(r) else [], level)
+            out += _END
+        elif kind == "pile":
+            out += bytes([0x04, 0x00, 0x01, 0x01])      # PILE canh trai
+            for r in node[1]:
+                out += _line(r, level)
+            out += _END
+        elif kind == "over":
+            selector, variation, mark = _OVER[node[1]]
+            out += _tmpl(selector, variation) + _line(node[2], level)
+            if mark:
+                out += _fence_char("", mark)
+            out += _END
+        elif kind == "big":
+            op, lower, upper, body = node[1:]
+            selector = {"∫": 15, "∑": 16, "∏": 17}[op]
+            variation = (0x10 if lower else 0) | (0x20 if upper else 0)
+            variation |= 0x01 if op == "∫" else 0x40
+            tf, mtcode, f8 = _EXACT_CHAR8[op]
+            out += _tmpl(selector, variation) + _line(body, level) + nxt
+            out += _line(lower, level + 1) if lower else _LINE_NULL
+            out += _line(upper, level + 1) if upper else _LINE_NULL
+            out += _SIZE_SYM + _char(Ch(op, tf, mtcode, f8)) + _END + cur
+        elif kind == "lim":
+            base, lower, upper = node[1:]
+            variation = (1 if lower else 0) | (2 if upper else 0)
+            out += _tmpl(23, variation) + _line(base, level) + nxt
+            out += _line(lower, level + 1) if lower else _LINE_NULL
+            out += _line(upper, level + 1) if upper else _LINE_NULL
+            out += _END + cur
+    return bytes(out)
 
-    def _enc_f(self, node, depth: int) -> bytes:
-        fpr = node.find(_m_tag("fPr"))
-        ftype = _m_val(fpr, "type", "bar")
-        num_el = node.find(_m_tag("num"))
-        den_el = node.find(_m_tag("den"))
-        nb = self._enc_children(num_el, depth) if num_el is not None else b""
-        db = self._enc_children(den_el, depth) if den_el is not None else b""
-        if ftype == "lin":
-            return nb + _ch_mt(TF_SYMBOL, ord("/")) + db
-        return _tmpl(0x0B, 0x00) + _LINE + nb + _END + _LINE + db + _END + _END
 
-    def _enc_rad(self, node, depth: int) -> bytes:
-        rad_pr = node.find(_m_tag("radPr"))
-        deg_hide = _m_val(rad_pr, "degHide", "")
-        deg_el = node.find(_m_tag("deg"))
-        e_el = node.find(_m_tag("e"))
-        rad_bytes = self._enc_children(e_el, depth) if e_el is not None else b""
-        deg_bytes = b""
-        if deg_el is not None and deg_hide not in ("1", "on", "true"):
-            deg_bytes = self._enc_children(deg_el, depth + 1)
-        sub_cmd = _SZ_SUB if depth == 0 else _SZ_SUB2
-        if deg_bytes:
-            # QUAN TRONG: Trong MTEF v5, o 1 la bieu thuc duoi can, o 2 la bac can!
-            return _tmpl(0x0A, 0x01) + _LINE + rad_bytes + _END + sub_cmd + _LINE + deg_bytes + _END + _END
-        # Can bac 2 cung gom 2 o (o bac can de null)
-        return _tmpl(0x0A, 0x00) + _LINE + rad_bytes + _END + sub_cmd + _LINE_NULL + _END
+def encode_mtef(row, font_pt):
+    header = bytes([0x05, 0x01, 0x00, 0x06, 0x00]) + b"DSMT6\x00" + b"\x01"
+    preamble = _PREAMBLE_FONTS + _build_eqn_prefs(font_pt) + _STD_STYLES
+    if _has_bb(row):
+        preamble += b"\x08\x05\x00"
+    # ... SIZE FULL, LINE, noi dung, END (dong), END (MTEF)
+    return header + preamble + _SIZE[0] + _line(row, 0) + _END
 
-    def _wrap_script(self, sub_bytes: bytes | None, sup_bytes: bytes | None, depth: int) -> bytes:
-        cur_cmd = self._cur_size_cmd(depth)
-        next_cmd = self._cur_size_cmd(depth + 1)
-        if sub_bytes is not None and sup_bytes is not None:
-            return (
-                cur_cmd + _tmpl(0x1D, 0x00)
-                + next_cmd + _LINE + sub_bytes + _END
-                + _LINE + sup_bytes + _END
-                + _END + cur_cmd
-            )
-        if sup_bytes is not None:
-            # QUAN TRONG: tmSUP co o 1 la null (subscript), o 2 la superscript!
-            return (
-                cur_cmd + _tmpl(0x1C, 0x00)
-                + next_cmd + _LINE_NULL
-                + _LINE + sup_bytes + _END
-                + _END + cur_cmd
-            )
-        return (
-            cur_cmd + _tmpl(0x1B, 0x00)
-            + next_cmd + _LINE + (sub_bytes or b"") + _END
-            + _LINE_NULL
-            + _END + cur_cmd
-        )
 
-    def _enc_sup(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        sup_el = node.find(_m_tag("sup"))
-        base = self._enc_children(e_el, depth) if e_el is not None else b""
-        sup_b = self._enc_children(sup_el, depth + 1) if sup_el is not None else b""
-        return base + self._wrap_script(None, sup_b, depth)
-
-    def _enc_sub(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        sub_el = node.find(_m_tag("sub"))
-        base = self._enc_children(e_el, depth) if e_el is not None else b""
-        sub_b = self._enc_children(sub_el, depth + 1) if sub_el is not None else b""
-        return base + self._wrap_script(sub_b, None, depth)
-
-    def _enc_subsup(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        sub_el = node.find(_m_tag("sub"))
-        sup_el = node.find(_m_tag("sup"))
-        base = self._enc_children(e_el, depth) if e_el is not None else b""
-        sub_b = self._enc_children(sub_el, depth + 1) if sub_el is not None else b""
-        sup_b = self._enc_children(sup_el, depth + 1) if sup_el is not None else b""
-        return base + self._wrap_script(sub_b, sup_b, depth)
-
-    def _enc_d(self, node, depth: int) -> bytes:
-        dpr = node.find(_m_tag("dPr"))
-        beg = "("
-        end = ")"
-        sep = "|"
-        if dpr is not None:
-            b_el = dpr.find(_m_tag("begChr"))
-            e_el = dpr.find(_m_tag("endChr"))
-            s_el = dpr.find(_m_tag("sepChr"))
-            if b_el is not None:
-                beg = b_el.get(_m_tag("val"), "")
-            if e_el is not None:
-                end = e_el.get(_m_tag("val"), "")
-            if s_el is not None:
-                sep = s_el.get(_m_tag("val"), "")
-
-        elems = node.findall(_m_tag("e"))
-        inner = bytearray()
-        for idx, el in enumerate(elems):
-            if idx > 0 and sep:
-                inner.extend(self._enc_text(sep, False, True, False, False))
-            inner.extend(self._enc_children(el, depth))
-        body = bytes(inner)
-
-        # Mau ngoac co gian MTEF v5 (khop voi file std)
-        fence_defs = {
-            ("(", ")"): (0x01, 0x03, bytes([0x02, 0x00, 0x96, 0x28, 0x00, 0x02, 0x00, 0x96, 0x29, 0x00])),
-            ("{", "}"): (0x02, 0x03, bytes([0x02, 0x00, 0x96, 0x7B, 0x00, 0x02, 0x00, 0x96, 0x7D, 0x00])),
-            ("{", ""):  (0x02, 0x01, bytes([0x02, 0x00, 0x96, 0x7B, 0x00])),
-            ("", "}"):  (0x02, 0x02, bytes([0x02, 0x00, 0x96, 0x7D, 0x00])),
-            ("[", "]"): (0x03, 0x03, bytes([0x02, 0x00, 0x96, 0x5B, 0x00, 0x02, 0x00, 0x96, 0x5D, 0x00])),
-            ("[", ""):  (0x03, 0x01, bytes([0x02, 0x00, 0x96, 0x5B, 0x00])),
-            ("", "]"):  (0x03, 0x02, bytes([0x02, 0x00, 0x96, 0x5D, 0x00])),
-            ("|", "|"): (0x04, 0x03, bytes([0x02, 0x00, 0x96, 0x07, 0xEC, 0x02, 0x00, 0x96, 0x08, 0xEC])),
-            ("⟨", "⟩"): (0x00, 0x03, bytes([0x02, 0x00, 0x96, 0xE1, 0x00, 0x02, 0x00, 0x96, 0xF1, 0x00])),
-        }
-        key = (beg, end)
-        if key in fence_defs:
-            sel, var, fchars = fence_defs[key]
-            return _tmpl(sel, var) + _LINE + body + _END + fchars + _END
-
-        out = bytearray()
-        if beg:
-            out.extend(_ch_mt(TF_SYMBOL, ord(beg[0])))
-        out.extend(body)
-        if end:
-            out.extend(_ch_mt(TF_SYMBOL, ord(end[0])))
-        return bytes(out)
-
-    def _enc_m(self, node, depth: int) -> bytes:
-        # Sua loi lon cua omml-converter: trong OMML, o ma tran la <m:e>, khong phai <m:mc>
-        rows_data: list[list[bytes]] = []
-        h_just = 0  # left align (chuan he phuong trinh)
-        mpr = node.find(_m_tag("mPr"))
-        if mpr is not None:
-            mcs = mpr.find(_m_tag("mcs"))
-            if mcs is not None:
-                mc_list = mcs.findall(_m_tag("mc"))
-                if mc_list:
-                    jc = _m_val(mc_list[0].find(_m_tag("mcPr")), "mcJc", "left")
-                    if jc == "center":
-                        h_just = 1
-                    elif jc == "right":
-                        h_just = 2
-
-        for mr in node.findall(_m_tag("mr")):
-            cells = mr.findall(_m_tag("e"))
-            if not cells:
-                # Du phong neu gap cau truc mc/e
-                cells = [mc.find(_m_tag("e")) for mc in mr.findall(_m_tag("mc"))]
-            row_bytes = [
-                self._enc_children(c, depth) if c is not None else b""
-                for c in cells
-            ]
-            if row_bytes:
-                rows_data.append(row_bytes)
-
-        if not rows_data:
-            return b""
-        nrows = len(rows_data)
-        ncols = max(len(r) for r in rows_data)
-        if nrows > 255 or ncols > 255:
-            return b""
-
-        row_parts = bytes((2 * (nrows + 1) + 7) // 8)
-        col_parts = bytes((2 * (ncols + 1) + 7) // 8)
-        out = bytearray([0x05, 0x00, 0x01, h_just, 0x01, nrows, ncols])
-        out.extend(row_parts)
-        out.extend(col_parts)
-        for r in rows_data:
-            for c_idx in range(ncols):
-                cell = r[c_idx] if c_idx < len(r) else b""
-                out.extend(_LINE + cell + _END)
-        out.extend(_END)
-        return bytes(out)
-
-    def _enc_eqarr(self, node, depth: int) -> bytes:
-        elems = node.findall(_m_tag("e"))
-        if not elems:
-            return b""
-        nrows = min(255, len(elems))
-        row_parts = bytes((2 * (nrows + 1) + 7) // 8)
-        col_parts = bytes(1)
-        out = bytearray([0x05, 0x00, 0x01, 0x00, 0x01, nrows, 1])
-        out.extend(row_parts)
-        out.extend(col_parts)
-        for el in elems[:nrows]:
-            out.extend(_LINE + self._enc_children(el, depth) + _END)
-        out.extend(_END)
-        return bytes(out)
-
-    def _enc_func(self, node, depth: int) -> bytes:
-        fn = node.find(_m_tag("fName"))
-        e = node.find(_m_tag("e"))
-        out = bytearray()
-        if fn is not None:
-            raw_fn = "".join(t.text for t in fn.iter(_m_tag("t")) if t.text)
-            if raw_fn:
-                for ch in raw_fn:
-                    out.extend(_ch_mt(TF_FUNCTION, ord(ch)))
-            else:
-                out.extend(self._enc_children(fn, depth))
-        if e is not None:
-            out.extend(self._enc_children(e, depth))
-        return bytes(out)
-
-    def _enc_nary(self, node, depth: int) -> bytes:
-        npr = node.find(_m_tag("naryPr"))
-        op = _m_val(npr, "chr", "∫")
-        sub_el = node.find(_m_tag("sub"))
-        sup_el = node.find(_m_tag("sup"))
-        e_el = node.find(_m_tag("e"))
-        sub_b = self._enc_children(sub_el, depth + 1) if sub_el is not None else b""
-        sup_b = self._enc_children(sup_el, depth + 1) if sup_el is not None else b""
-        body = self._enc_children(e_el, depth) if e_el is not None else b""
-        op_b = self._enc_text(op or "∫", False, True, False, False)
-        if sub_b or sup_b:
-            op_b += self._wrap_script(sub_b or None, sup_b or None, depth)
-        return op_b + body
-
-    def _enc_lim_low(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        lim_el = node.find(_m_tag("lim"))
-        eb = self._enc_children(e_el, depth) if e_el is not None else b""
-        lb = self._enc_children(lim_el, depth + 1) if lim_el is not None else b""
-        return eb + self._wrap_script(lb, None, depth)
-
-    def _enc_lim_upp(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        lim_el = node.find(_m_tag("lim"))
-        eb = self._enc_children(e_el, depth) if e_el is not None else b""
-        lb = self._enc_children(lim_el, depth + 1) if lim_el is not None else b""
-        return eb + self._wrap_script(None, lb, depth)
-
-    def _enc_bar(self, node, depth: int) -> bytes:
-        bpr = node.find(_m_tag("barPr"))
-        pos = _m_val(bpr, "pos", "top")
-        e_el = node.find(_m_tag("e"))
-        eb = self._enc_children(e_el, depth) if e_el is not None else b""
-        sel = 0x0C if pos == "bot" else 0x0D  # tmUBAR=12, tmOBAR=13
-        return _tmpl(sel, 0x00) + _LINE + eb + _END + _END
-
-    def _enc_acc(self, node, depth: int) -> bytes:
-        apr = node.find(_m_tag("accPr"))
-        acc_chr = _m_val(apr, "chr", "\u0302")
-        e_el = node.find(_m_tag("e"))
-        eb = self._enc_children(e_el, depth) if e_el is not None else b""
-        if acc_chr in ("\u0304", "¯", "ˉ"):
-            return _tmpl(0x0D, 0x00) + _LINE + eb + _END + _END  # tmOBAR
-        if acc_chr in ("\u0302", "^", "ˆ"):
-            return _tmpl(0x21, 0x00) + _LINE + eb + _END + _END  # tmHAT (goc ABC)
-        if acc_chr in ("\u20d7", "→"):
-            return _tmpl(0x0E, 0x28) + _LINE + eb + _END + _END  # tmARROW right over
-        if acc_chr in ("\u0303", "~"):
-            return _tmpl(0x20, 0x00) + _LINE + eb + _END + _END
-        return eb
-
-    def _enc_group_chr(self, node, depth: int) -> bytes:
-        e_el = node.find(_m_tag("e"))
-        return self._enc_children(e_el, depth) if e_el is not None else b""
+def _has_bb(obj):
+    if isinstance(obj, Ch):
+        return obj.style == "bb"
+    if isinstance(obj, (list, tuple)):
+        return any(_has_bb(x) for x in obj)
+    return False
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 2. DONG GOI OLE2 COMPOUND FILE CHUAN (du 4 stream \x01Ole, \x01CompObj,
-#    \x03ObjInfo, Equation Native - dung mini-stream giong file MathType that)
+# 5. DONG GOI OLE2 COMPOUND FILE
 # ══════════════════════════════════════════════════════════════════════════════
 
 _CFB_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -747,17 +702,16 @@ _FREESECT = 0xFFFFFFFF
 _ENDOFCHAIN = 0xFFFFFFFE
 _FATSECT = 0xFFFFFFFD
 
-# CLSID MathType 6.0 Equation ({0002CE02-0000-0000-C000-000000000046})
-# Tuong thich mo tren ca MathType 6.9 lan MathType 7.x qua ProgID Equation.DSMT4
+# CLSID cua MathType: {0002CE03-...}. LUU Y: {0002CE02-...} la Microsoft Equation 3.0,
+# dung nham se lam Word bao loi "Equation 3.0" khi mo cong thuc.
 _MT_CLSID = bytes([
-    0x02, 0xCE, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x03, 0xCE, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
     0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ])
 
-_STREAM_OLE = bytes.fromhex(
-    "01 00 00 02 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-)
-_STREAM_OBJINFO = bytes.fromhex("00 00 03 00 04 00")
+# Noi dung hai stream nay doi chieu tu file MathType that
+_STREAM_OLE = bytes.fromhex("01 00 00 02" + " 00" * 16)
+_STREAM_OBJINFO = bytes.fromhex("00 00 03 00 01 00")
 
 
 def _build_compobj() -> bytes:
@@ -901,934 +855,100 @@ def make_mathtype_ole(mtef_bytes: bytes) -> bytes:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 3. BO VE ANH XEM TRUOC 600 DPI (giu nguyen co chu 12pt cho phan so, sac net)
+# 6. CHUYEN DOI TOAN BO FILE .DOCX
 # ══════════════════════════════════════════════════════════════════════════════
 
-_UNICODE_TO_TEX = {
-    "−": "-", "–": "-", "—": "-",
-    "×": r"\times ", "÷": r"\div ", "⋅": r"\cdot ", "·": r"\cdot ",
-    "±": r"\pm ", "∓": r"\mp ",
-    "≤": r"\leq ", "≥": r"\geq ", "≠": r"\neq ", "≈": r"\approx ", "≡": r"\equiv ",
-    "≅": r"\cong ", "∼": r"\sim ", "∽": r"\sim ", "∝": r"\propto ",
-    "∞": r"\infty ",
-    "→": r"\rightarrow ", "←": r"\leftarrow ", "↔": r"\leftrightarrow ",
-    "⇒": r"\Rightarrow ", "⇐": r"\Leftarrow ", "⇔": r"\Leftrightarrow ",
-    "∈": r"\in ", "∉": r"\notin ", "⊂": r"\subset ", "⊆": r"\subseteq ",
-    "⊃": r"\supset ", "⊇": r"\supseteq ", "∪": r"\cup ", "∩": r"\cap ", "∅": r"\emptyset ",
-    "∀": r"\forall ", "∃": r"\exists ", "∂": r"\partial ", "∇": r"\nabla ",
-    "∫": r"\int ", "∑": r"\sum ", "∏": r"\prod ",
-    "∠": r"\angle ", "⊥": r"\perp ", "∥": r"\parallel ", "△": r"\triangle ",
-    "°": r"\circ ",
-    "…": r"\dots ", "⋯": r"\cdots ", "⋮": r"\vdots ",
-    "′": "'", "″": "''",
-    "ℕ": r"\mathbb{N}", "ℤ": r"\mathbb{Z}", "ℚ": r"\mathbb{Q}",
-    "ℝ": r"\mathbb{R}", "ℂ": r"\mathbb{C}",
-    "α": r"\alpha ", "β": r"\beta ", "γ": r"\gamma ", "δ": r"\delta ",
-    "ε": r"\epsilon ", "ϵ": r"\epsilon ", "ζ": r"\zeta ", "η": r"\eta ",
-    "θ": r"\theta ", "ι": r"\iota ", "κ": r"\kappa ", "λ": r"\lambda ",
-    "μ": r"\mu ", "ν": r"\nu ", "ξ": r"\xi ", "π": r"\pi ",
-    "ρ": r"\rho ", "σ": r"\sigma ", "τ": r"\tau ", "υ": r"\upsilon ",
-    "φ": r"\varphi ", "ϕ": r"\phi ", "χ": r"\chi ", "ψ": r"\psi ", "ω": r"\omega ",
-    "Α": "A", "Β": "B", "Γ": r"\Gamma ", "Δ": r"\Delta ", "∆": r"\Delta ",
-    "Ε": "E", "Ζ": "Z", "Η": "H", "Θ": r"\Theta ", "Ι": "I", "Κ": "K",
-    "Λ": r"\Lambda ", "Μ": "M", "Ν": "N", "Ξ": r"\Xi ", "Ο": "O", "Π": r"\Pi ",
-    "Ρ": "P", "Σ": r"\Sigma ", "Τ": "T", "Υ": r"\Upsilon ", "Φ": r"\Phi ",
-    "Χ": "X", "Ψ": r"\Psi ", "Ω": r"\Omega ",
-}
+def _w(local):
+    return f"{{{W_NS}}}{local}"
 
-_BIN_OPS = {"+", "−", "±", "∓", "×", "÷", "·", "⋅", "∩", "∪"}
-_REL_OPS = {
-    "=", "≠", "<", ">", "≤", "≥", "≈", "≡", "≅", "∼", "⋮",
-    "⇒", "⇐", "⇔", "→", "←", "↔", "∈", "∉", "⊂", "⊆", "⊃", "⊇", "⊥", "∥",
-}
-_UNARY_PREV = {
-    None, "(", "[", "{", "=", "+", "−", "×", "÷", ",", ";", ":",
-    "≤", "≥", "<", ">", "≠", "⇒", "⇔", "→", "←", "≈", "≡", "±", "∓",
-}
-_TOKEN_RE = re.compile(r"[0-9]+(?:[.,][0-9]+)?|[A-Za-z]+|[À-ỹ]+|\s+|.")
 
-
-class EqBox:
-    __slots__ = ("alpha", "ascent", "descent")
-
-    def __init__(self, alpha: np.ndarray, ascent: int, descent: int):
-        self.alpha = alpha
-        self.ascent = int(ascent)
-        self.descent = int(descent)
-
-    @property
-    def height(self) -> int:
-        return self.alpha.shape[0]
-
-    @property
-    def width(self) -> int:
-        return self.alpha.shape[1]
-
-
-def _space_box(width_px: int) -> EqBox:
-    return EqBox(np.zeros((1, max(1, int(width_px))), dtype=np.uint8), 1, 0)
-
-
-def _pad_lr(box: EqBox | None, pad_l: int, pad_r: int) -> EqBox | None:
-    if box is None:
-        return None
-    pl = max(0, int(pad_l))
-    pr = max(0, int(pad_r))
-    if pl == 0 and pr == 0:
-        return box
-    h, w = box.alpha.shape
-    out = np.zeros((h, w + pl + pr), dtype=np.uint8)
-    out[:, pl : pl + w] = box.alpha
-    return EqBox(out, box.ascent, box.descent)
-
-
-def _hbox(boxes: list[EqBox | None], gap: int = 0) -> EqBox | None:
-    items = [b for b in boxes if b is not None and b.width > 0 and b.height > 0]
-    if not items:
-        return None
-    if len(items) == 1:
-        return items[0]
-    max_asc = max(0, max(b.ascent for b in items))
-    max_desc = max(0, max(b.descent for b in items))
-    total_h = max(1, max_asc + max_desc)
-    total_w = sum(b.width for b in items) + max(0, gap) * (len(items) - 1)
-    if total_w > MAX_PREVIEW_W:
-        total_w = MAX_PREVIEW_W
-    out = np.zeros((total_h, total_w), dtype=np.uint8)
-    x = 0
-    for b in items:
-        if x >= total_w:
-            break
-        w_fit = min(b.width, total_w - x)
-        y0 = max_asc - b.ascent
-        out[y0 : y0 + b.height, x : x + w_fit] = np.maximum(
-            out[y0 : y0 + b.height, x : x + w_fit], b.alpha[:, :w_fit]
-        )
-        x += b.width + max(0, gap)
-    return EqBox(out, max_asc, max_desc)
-
-
-def _render_mask(
-    text: str,
-    font_pt: float,
-    dpi: int,
-    italic: bool = False,
-    bold: bool = False,
-    use_math: bool = False,
-    use_text_font: bool = False,
-    cache: dict | None = None,
-) -> EqBox | None:
-    if not text:
-        return None
-    key = (text, round(font_pt, 2), dpi, italic, bold, use_math, use_text_font)
-    if cache is not None and key in cache:
-        return cache[key]
-
-    est_w_in = max(1.0, min(14.0, len(text) * font_pt / 72.0 * 1.18 + 0.7))
-    est_h_in = max(0.8, min(6.0, font_pt / 72.0 * 3.8 + 0.5))
-    fig = Figure(figsize=(est_w_in, est_h_in), dpi=dpi)
-    fig.patch.set_facecolor("none")
-    fig.patch.set_alpha(0.0)
-    canvas = FigureCanvasAgg(fig)
-    try:
-        if use_math:
-            fig.text(
-                0.5, 0.5, f"${text}$",
-                fontsize=font_pt, ha="center", va="baseline", color="#000000",
-            )
-        else:
-            kwargs = {
-                "fontsize": font_pt,
-                "fontfamily": TEXT_FONT if use_text_font else MATH_SERIF_FONT,
-                "fontstyle": "italic" if italic else "normal",
-                "fontweight": "bold" if bold else "normal",
-                "ha": "center",
-                "va": "baseline",
-                "color": "#000000",
-            }
-            try:
-                fig.text(0.5, 0.5, text, parse_math=False, **kwargs)
-            except TypeError:
-                fig.text(0.5, 0.5, text, **kwargs)
-        canvas.draw()
-        arr = np.asarray(canvas.buffer_rgba())
-        img_h = arr.shape[0]
-        alpha_full = arr[:, :, 3]
-        ys, xs = np.where(alpha_full > 8)
-        if ys.size == 0:
-            res = None
-        else:
-            y0, y1 = int(ys.min()), int(ys.max()) + 1
-            x0, x1 = int(xs.min()), int(xs.max()) + 1
-            crop = alpha_full[y0:y1, x0:x1].copy()
-            baseline_row = int(round(img_h * 0.5))
-            res = EqBox(crop, baseline_row - y0, y1 - baseline_row)
-    except Exception:
-        res = None
-    finally:
-        fig.clear()
-        del canvas, fig
-
-    if cache is not None:
-        cache[key] = res
-    return res
-
-
-def _render_fraction(num_box: EqBox | None, den_box: EqBox | None, font_pt: float, dpi: int) -> EqBox:
-    em_px = font_pt * dpi / 72.0
-    if num_box is None:
-        num_box = _space_box(round(0.35 * em_px))
-    if den_box is None:
-        den_box = _space_box(round(0.35 * em_px))
-    rule_h = max(2, round(0.052 * em_px))
-    gap_top = max(3, round(0.22 * em_px))
-    gap_bot = max(3, round(0.20 * em_px))
-    bar_pad_x = max(3, round(0.16 * em_px))
-    side_pad = max(2, round(0.08 * em_px))
-    axis_px = round(0.26 * em_px)
-
-    bar_w = max(num_box.width, den_box.width) + 2 * bar_pad_x
-    total_w = bar_w + 2 * side_pad
-    total_h = num_box.height + gap_top + rule_h + gap_bot + den_box.height
-    canvas = np.zeros((total_h, total_w), dtype=np.uint8)
-    nx = (total_w - num_box.width) // 2
-    canvas[0 : num_box.height, nx : nx + num_box.width] = np.maximum(
-        canvas[0 : num_box.height, nx : nx + num_box.width], num_box.alpha
-    )
-    y_bar = num_box.height + gap_top
-    canvas[y_bar : y_bar + rule_h, side_pad : side_pad + bar_w] = 255
-    y_den = y_bar + rule_h + gap_bot
-    dx = (total_w - den_box.width) // 2
-    canvas[y_den : y_den + den_box.height, dx : dx + den_box.width] = np.maximum(
-        canvas[y_den : y_den + den_box.height, dx : dx + den_box.width], den_box.alpha
-    )
-    base_y = int(round(y_bar + rule_h * 0.5 + axis_px))
-    return EqBox(canvas, base_y, total_h - base_y)
-
-
-def _render_sqrt(rad_box: EqBox | None, deg_box: EqBox | None, font_pt: float, dpi: int) -> EqBox:
-    em_px = font_pt * dpi / 72.0
-    if rad_box is None:
-        rad_box = _space_box(round(0.4 * em_px))
-    rule_h = max(2, round(0.052 * em_px))
-    top_gap = max(3, round(0.14 * em_px))
-    bot_pad = max(2, round(0.06 * em_px))
-    left_gap = max(2, round(0.08 * em_px))
-    right_pad = max(2, round(0.10 * em_px))
-    hook_w = max(10, round(0.42 * em_px))
-
-    body_h = rule_h + top_gap + rad_box.height + bot_pad
-    body_w = hook_w + left_gap + rad_box.width + right_pad
-    extra_left = 0
-    extra_top = 0
-    if deg_box is not None:
-        extra_left = max(0, deg_box.width - round(hook_w * 0.48))
-        deg_y_bottom = round(body_h * 0.44)
-        extra_top = max(0, deg_box.height - deg_y_bottom + max(2, round(0.04 * em_px)))
-
-    total_h = body_h + extra_top
-    total_w = body_w + extra_left
-    ss = 3
-    im = Image.new("L", (body_w * ss, body_h * ss), 0)
-    draw = ImageDraw.Draw(im)
-    lw = max(2, rule_h * ss)
-    bar_y = (rule_h * 0.5) * ss
-    p0 = (round(0.04 * hook_w * ss), round(0.60 * body_h * ss))
-    p1 = (round(0.28 * hook_w * ss), round(0.54 * body_h * ss))
-    p2 = (round(0.56 * hook_w * ss), round((body_h - bot_pad) * ss))
-    p3 = (round(hook_w * ss), round(bar_y))
-    p4 = (round(body_w * ss) - 1, round(bar_y))
-    draw.line([p0, p1], fill=255, width=lw)
-    draw.line([p1, p2], fill=255, width=max(lw + 1, round(lw * 1.45)))
-    draw.line([p2, p3, p4], fill=255, width=lw, joint="curve")
-    sym_arr = np.asarray(im.resize((body_w, body_h), _LANCZOS), dtype=np.uint8)
-
-    out = np.zeros((total_h, total_w), dtype=np.uint8)
-    out[extra_top:, extra_left:] = np.maximum(out[extra_top:, extra_left:], sym_arr)
-    rad_y = extra_top + rule_h + top_gap
-    rad_x = extra_left + hook_w + left_gap
-    out[rad_y : rad_y + rad_box.height, rad_x : rad_x + rad_box.width] = np.maximum(
-        out[rad_y : rad_y + rad_box.height, rad_x : rad_x + rad_box.width], rad_box.alpha
-    )
-    if deg_box is not None:
-        dx = max(0, extra_left + round(hook_w * 0.48) - deg_box.width)
-        dy = max(0, extra_top + round(body_h * 0.44) - deg_box.height - max(2, round(0.03 * em_px)))
-        out[dy : dy + deg_box.height, dx : dx + deg_box.width] = np.maximum(
-            out[dy : dy + deg_box.height, dx : dx + deg_box.width], deg_box.alpha
-        )
-    ascent = rad_y + rad_box.ascent
-    return EqBox(out, ascent, total_h - ascent)
-
-
-def _render_script(
-    base_box: EqBox | None, sub_box: EqBox | None, sup_box: EqBox | None, font_pt: float, dpi: int
-) -> EqBox | None:
-    em_px = font_pt * dpi / 72.0
-    if base_box is None:
-        base_box = _space_box(round(0.15 * em_px))
-    if sub_box is None and sup_box is None:
-        return base_box
-
-    x_gap = max(1, round(0.04 * em_px))
-    sup_asc = sup_desc = sub_asc = sub_desc = 0
-    if sup_box is not None:
-        sup_shift = max(round(0.42 * em_px), base_box.ascent - round(0.28 * em_px))
-        sup_asc = sup_shift + sup_box.ascent
-        sup_desc = sup_box.descent - sup_shift
-    if sub_box is not None:
-        sub_shift = max(round(0.22 * em_px), base_box.descent + round(0.10 * em_px))
-        sub_asc = sub_box.ascent - sub_shift
-        sub_desc = sub_shift + sub_box.descent
-
-    if sup_box is not None and sub_box is not None:
-        min_gap = max(3, round(0.10 * em_px))
-        overlap = sub_asc - (-sup_desc - min_gap)
-        if overlap > 0:
-            push = (overlap + 1) // 2
-            sup_asc += push
-            sup_desc -= push
-            sub_asc -= push
-            sub_desc += push
-
-    max_asc = max(0, base_box.ascent, sup_asc if sup_box else 0, sub_asc if sub_box else 0)
-    max_desc = max(0, base_box.descent, sup_desc if sup_box else 0, sub_desc if sub_box else 0)
-    scr_w = max(sub_box.width if sub_box else 0, sup_box.width if sup_box else 0)
-    total_h = max(1, max_asc + max_desc)
-    total_w = base_box.width + x_gap + scr_w
-
-    out = np.zeros((total_h, total_w), dtype=np.uint8)
-    by = max_asc - base_box.ascent
-    out[by : by + base_box.height, 0 : base_box.width] = np.maximum(
-        out[by : by + base_box.height, 0 : base_box.width], base_box.alpha
-    )
-    sx = base_box.width + x_gap
-    if sup_box is not None:
-        sy = max_asc - sup_asc
-        out[sy : sy + sup_box.height, sx : sx + sup_box.width] = np.maximum(
-            out[sy : sy + sup_box.height, sx : sx + sup_box.width], sup_box.alpha
-        )
-    if sub_box is not None:
-        sy = max_asc - sub_asc
-        out[sy : sy + sub_box.height, sx : sx + sub_box.width] = np.maximum(
-            out[sy : sy + sub_box.height, sx : sx + sub_box.width], sub_box.alpha
-        )
-    return EqBox(out, max_asc, max_desc)
-
-
-def _render_delim_glyph(ch: str, body: EqBox | None, font_pt: float, dpi: int, cache: dict) -> EqBox | None:
-    if not ch:
-        return None
-    em_px = font_pt * dpi / 72.0
-    axis_px = round(0.26 * em_px)
-    if body is not None:
-        top_a = max(body.ascent - axis_px, round(0.55 * em_px))
-        bot_a = max(body.descent + axis_px, round(0.35 * em_px))
-        target_h = 2 * max(top_a, bot_a) + max(4, round(0.10 * em_px))
-    else:
-        target_h = round(em_px)
-
-    if target_h <= round(1.38 * em_px) or ch not in ("(", ")", "[", "]", "{", "}", "|", "‖"):
-        if ch in ("{", "}", "‖"):
-            tex_map = {"{": r"\{", "}": r"\}", "‖": r"\|"}
-            return _render_mask(tex_map[ch], font_pt, dpi, use_math=True, cache=cache)
-        return _render_mask(ch, font_pt, dpi, use_math=False, cache=cache)
-
-    h = min(MAX_PREVIEW_H, max(round(1.5 * em_px), target_h))
-    lw = max(2, round(0.052 * em_px))
-    ss = 3
-    if ch in ("|", "‖"):
-        w = max(8, round(0.18 * em_px if ch == "|" else 0.28 * em_px))
-        im = Image.new("L", (w * ss, h * ss), 0)
-        d = ImageDraw.Draw(im)
-        if ch == "|":
-            xm = round(w * 0.5 * ss)
-            d.line([(xm, lw), (xm, h * ss - lw)], fill=255, width=lw * ss)
-        else:
-            x1 = round(w * 0.30 * ss)
-            x2 = round(w * 0.70 * ss)
-            d.line([(x1, lw), (x1, h * ss - lw)], fill=255, width=lw * ss)
-            d.line([(x2, lw), (x2, h * ss - lw)], fill=255, width=lw * ss)
-    elif ch in ("[", "]"):
-        w = max(12, round(0.30 * em_px))
-        im = Image.new("L", (w * ss, h * ss), 0)
-        d = ImageDraw.Draw(im)
-        pad = round(lw * ss * 0.7)
-        x_in = round(0.22 * w * ss) if ch == "[" else round(0.78 * w * ss)
-        x_out = round(0.88 * w * ss) if ch == "[" else round(0.12 * w * ss)
-        d.line([(x_out, pad), (x_in, pad), (x_in, h * ss - pad), (x_out, h * ss - pad)],
-               fill=255, width=lw * ss, joint="curve")
-    elif ch in ("(", ")"):
-        w = max(14, round(0.34 * em_px))
-        im = Image.new("L", (w * ss, h * ss), 0)
-        d = ImageDraw.Draw(im)
-        pad = round(lw * ss * 0.7)
-        pts = []
-        for k in range(41):
-            t = k / 40.0
-            y = pad + t * (h * ss - 2 * pad)
-            bulge = math.sin(math.pi * t) ** 0.75
-            x = (0.86 - 0.72 * bulge) * w * ss if ch == "(" else (0.14 + 0.72 * bulge) * w * ss
-            pts.append((x, y))
-        d.line(pts, fill=255, width=round(lw * ss * 1.05), joint="curve")
-    else:
-        w = max(18, round(0.46 * em_px))
-        im = Image.new("L", (w * ss, h * ss), 0)
-        d = ImageDraw.Draw(im)
-        pad = round(lw * ss * 0.7)
-        mid_y = h * ss * 0.5
-        half_h = mid_y - pad
-        x_mid = w * ss * 0.5
-        x_tip = w * ss * 0.12 if ch == "{" else w * ss * 0.88
-        x_end = w * ss * 0.88 if ch == "{" else w * ss * 0.12
-        pts = []
-        for k in range(25):
-            t = k / 24.0
-            y = pad + t * half_h
-            if t < 0.18:
-                s = t / 0.18
-                x = x_end + (x_mid - x_end) * math.sin(s * math.pi * 0.5)
-            elif t < 0.82:
-                x = x_mid
-            else:
-                s = (t - 0.82) / 0.18
-                x = x_mid + (x_tip - x_mid) * (1.0 - math.cos(s * math.pi * 0.5))
-            pts.append((x, y))
-        for k in range(1, 25):
-            t = k / 24.0
-            y = mid_y + t * half_h
-            if t < 0.18:
-                s = t / 0.18
-                x = x_tip + (x_mid - x_tip) * math.sin(s * math.pi * 0.5)
-            elif t < 0.82:
-                x = x_mid
-            else:
-                s = (t - 0.82) / 0.18
-                x = x_mid + (x_end - x_mid) * (1.0 - math.cos(s * math.pi * 0.5))
-            pts.append((x, y))
-        d.line(pts, fill=255, width=lw * ss, joint="curve")
-
-    arr = np.asarray(im.resize((w, h), _LANCZOS), dtype=np.uint8)
-    ascent = round(h * 0.5) + axis_px
-    return EqBox(arr, ascent, h - ascent)
-
-
-def _render_over_under_bar(box: EqBox | None, is_top: bool, font_pt: float, dpi: int) -> EqBox | None:
-    if box is None:
-        return None
-    em_px = font_pt * dpi / 72.0
-    rule_h = max(2, round(0.050 * em_px))
-    gap = max(2, round(0.10 * em_px))
-    w = box.width + max(2, round(0.06 * em_px))
-    h = box.height + gap + rule_h
-    out = np.zeros((h, w), dtype=np.uint8)
-    bx = (w - box.width) // 2
-    if is_top:
-        out[0:rule_h, :] = 255
-        out[rule_h + gap :, bx : bx + box.width] = np.maximum(
-            out[rule_h + gap :, bx : bx + box.width], box.alpha
-        )
-        asc = rule_h + gap + box.ascent
-    else:
-        out[0 : box.height, bx : bx + box.width] = np.maximum(
-            out[0 : box.height, bx : bx + box.width], box.alpha
-        )
-        out[box.height + gap :, :] = 255
-        asc = box.ascent
-    return EqBox(out, asc, h - asc)
-
-
-def _render_accent(box: EqBox | None, chr_val: str, font_pt: float, dpi: int) -> EqBox | None:
-    if box is None:
-        return None
-    em_px = font_pt * dpi / 72.0
-    if chr_val in ("\u0304", "¯", "ˉ"):
-        return _render_over_under_bar(box, True, font_pt, dpi)
-    lw = max(2, round(0.048 * em_px))
-    gap = max(2, round(0.10 * em_px))
-    acc_h = max(9, round(0.26 * em_px))
-    w = max(box.width, round(0.45 * em_px))
-    ss = 3
-    im = Image.new("L", (w * ss, acc_h * ss), 0)
-    d = ImageDraw.Draw(im)
-    if chr_val in ("\u20d7", "→"):
-        ym = round(acc_h * 0.55 * ss)
-        x0 = round(0.06 * w * ss)
-        x1 = round(0.94 * w * ss)
-        d.line([(x0, ym), (x1, ym)], fill=255, width=lw * ss)
-        ah = round(0.16 * em_px * ss)
-        d.line([(x1 - ah, ym - round(ah * 0.65)), (x1, ym), (x1 - ah, ym + round(ah * 0.65))],
-               fill=255, width=lw * ss, joint="curve")
-    elif chr_val in ("\u0302", "^", "ˆ"):
-        d.line([
-            (round(0.08 * w * ss), round(0.86 * acc_h * ss)),
-            (round(0.50 * w * ss), round(0.14 * acc_h * ss)),
-            (round(0.92 * w * ss), round(0.86 * acc_h * ss)),
-        ], fill=255, width=lw * ss, joint="curve")
-    elif chr_val in ("\u23dc", "⌒", "⌢"):
-        pts = [
-            (round((0.06 + 0.88 * (k / 24.0)) * w * ss),
-             round((0.86 - 0.72 * math.sin(math.pi * (k / 24.0))) * acc_h * ss))
-            for k in range(25)
-        ]
-        d.line(pts, fill=255, width=lw * ss, joint="curve")
-    elif chr_val in ("\u0303", "~"):
-        pts = [
-            (round((0.08 + 0.84 * (k / 24.0)) * w * ss),
-             round((0.50 - 0.30 * math.sin(2 * math.pi * (k / 24.0))) * acc_h * ss))
-            for k in range(25)
-        ]
-        d.line(pts, fill=255, width=lw * ss, joint="curve")
-    else:
-        return _render_over_under_bar(box, True, font_pt, dpi)
-
-    acc_arr = np.asarray(im.resize((w, acc_h), _LANCZOS), dtype=np.uint8)
-    total_h = acc_h + gap + box.height
-    out = np.zeros((total_h, w), dtype=np.uint8)
-    out[0:acc_h, :] = acc_arr
-    bx = (w - box.width) // 2
-    out[acc_h + gap :, bx : bx + box.width] = np.maximum(
-        out[acc_h + gap :, bx : bx + box.width], box.alpha
-    )
-    asc = acc_h + gap + box.ascent
-    return EqBox(out, asc, total_h - asc)
-
-
-def _render_run_tokens(
-    raw: str, font_pt: float, dpi: int, is_normal: bool, is_plain: bool,
-    is_bold: bool, is_bb: bool, cache: dict, prev_state: dict
-) -> EqBox | None:
-    em_px = font_pt * dpi / 72.0
-    boxes: list[EqBox | None] = []
-    if is_normal:
-        for ch_part in re.split(r"(\s+)", raw):
-            if not ch_part:
-                continue
-            if ch_part.isspace():
-                boxes.append(_space_box(round(0.25 * em_px * len(ch_part))))
-            else:
-                boxes.append(_render_mask(
-                    ch_part, font_pt, dpi, italic=False, bold=is_bold,
-                    use_math=False, use_text_font=True, cache=cache
-                ))
-        prev_state["tok"] = "text"
-        return _hbox(boxes)
-
-    for tok in _TOKEN_RE.findall(raw):
-        if tok.isspace():
-            if "\u2003" in tok:
-                boxes.append(_space_box(round(0.85 * em_px)))
-            elif "\u2002" in tok:
-                boxes.append(_space_box(round(0.45 * em_px)))
-            else:
-                boxes.append(_space_box(round(0.20 * em_px)))
-            continue
-        if is_bb and tok in _BB_MAP:
-            boxes.append(_render_mask(_UNICODE_TO_TEX[tok] if tok in _UNICODE_TO_TEX else rf"\mathbb{{{tok}}}",
-                                      font_pt, dpi, use_math=True, cache=cache))
-            prev_state["tok"] = tok
-            continue
-        ch_norm = "−" if tok == "-" else tok
-        if ch_norm in _UNICODE_TO_TEX:
-            b = _render_mask(_UNICODE_TO_TEX[ch_norm], font_pt, dpi, use_math=True, cache=cache)
-            if ch_norm in _REL_OPS:
-                gp = round(0.18 * em_px)
-                b = _pad_lr(b, gp, gp)
-            elif ch_norm in _BIN_OPS:
-                is_unary = (ch_norm in ("+", "−", "±", "∓")) and (prev_state["tok"] in _UNARY_PREV)
-                b = _pad_lr(b, 0 if is_unary else round(0.14 * em_px),
-                            round(0.03 * em_px) if is_unary else round(0.14 * em_px))
-            boxes.append(b)
-            prev_state["tok"] = ch_norm
-        elif ch_norm[0].isdigit():
-            boxes.append(_render_mask(ch_norm, font_pt, dpi, italic=False, bold=is_bold, cache=cache))
-            prev_state["tok"] = ch_norm
-        elif ch_norm.isalpha() and all(ord(c) < 128 for c in ch_norm):
-            low = ch_norm.lower()
-            if is_plain or low in _KNOWN_FUNCS:
-                b = _render_mask(ch_norm, font_pt, dpi, italic=False, bold=is_bold, use_text_font=True, cache=cache)
-                if low in _KNOWN_FUNCS:
-                    b = _pad_lr(b, 0, round(0.08 * em_px))
-            else:
-                b = _render_mask(ch_norm, font_pt, dpi, italic=True, bold=is_bold, cache=cache)
-            boxes.append(b)
-            prev_state["tok"] = ch_norm
-        elif ch_norm in (",", ";", ":"):
-            b = _render_mask(ch_norm, font_pt, dpi, italic=False, cache=cache)
-            boxes.append(_pad_lr(b, 0, round(0.14 * em_px)))
-            prev_state["tok"] = ch_norm
-        else:
-            b = _render_mask(ch_norm, font_pt, dpi, italic=False, bold=is_bold, use_text_font=True, cache=cache)
-            boxes.append(b)
-            prev_state["tok"] = ch_norm
-    return _hbox(boxes)
-
-
-def _omml_to_box(node, font_pt: float, dpi: int, level: int, cache: dict, prev_state: dict) -> EqBox | None:
-    local = etree.QName(node).localname
-    em_px = font_pt * dpi / 72.0
-
-    if local in (
-        "rPr", "fPr", "radPr", "sSupPr", "sSubPr", "sSubSupPr", "naryPr",
-        "dPr", "accPr", "barPr", "funcPr", "mPr", "eqArrPr", "ctrlPr",
-        "argPr", "groupChrPr", "boxPr", "borderBoxPr", "phantPr", "oMathParaPr",
-    ):
-        return None
-
-    if local in ("oMath", "oMathPara", "e", "num", "den", "sub", "sup", "deg", "fName", "lim"):
-        sub_state = {"tok": None}
-        items = [_omml_to_box(c, font_pt, dpi, level, cache, sub_state) for c in node]
-        prev_state["tok"] = sub_state["tok"]
-        return _hbox(items)
-
-    if local == "r":
-        rpr = node.find(_m_tag("rPr"))
-        is_normal = is_plain = is_bold = is_bb = False
-        if rpr is not None:
-            is_normal = rpr.find(_m_tag("nor")) is not None
-            sty = _m_val(rpr, "sty")
-            scr = _m_val(rpr, "scr")
-            if sty == "p":
-                is_plain = True
-            elif sty in ("b", "bi"):
-                is_bold = True
-            if scr == "double-struck":
-                is_bb = True
-        raw = "".join(c.text for c in node if etree.QName(c).localname == "t" and c.text)
-        if not raw:
-            return None
-        return _render_run_tokens(raw, font_pt, dpi, is_normal, is_plain, is_bold, is_bb, cache, prev_state)
-
-    if local == "t":
-        return _render_run_tokens(node.text or "", font_pt, dpi, False, False, False, False, cache, prev_state)
-
-    if local == "f":
-        ftype = _m_val(node.find(_m_tag("fPr")), "type", "bar")
-        num_el = node.find(_m_tag("num"))
-        den_el = node.find(_m_tag("den"))
-        inner_pt = font_pt if level == 0 else max(7.5, font_pt * 0.78)
-        nb = _omml_to_box(num_el, inner_pt, dpi, level + 1, cache, {"tok": None}) if num_el is not None else None
-        db = _omml_to_box(den_el, inner_pt, dpi, level + 1, cache, {"tok": None}) if den_el is not None else None
-        prev_state["tok"] = "frac"
-        if ftype == "lin":
-            sl = _render_mask("/", font_pt, dpi, cache=cache)
-            return _hbox([nb, _pad_lr(sl, 2, 2), db])
-        return _pad_lr(_render_fraction(nb, db, inner_pt, dpi), round(0.06 * em_px), round(0.06 * em_px))
-
-    if local == "rad":
-        deg_hide = _m_val(node.find(_m_tag("radPr")), "degHide", "")
-        e_el = node.find(_m_tag("e"))
-        deg_el = node.find(_m_tag("deg"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        db = None
-        if deg_el is not None and deg_hide not in ("1", "on", "true"):
-            if "".join(t.text for t in deg_el.iter(_m_tag("t")) if t.text).strip():
-                db = _omml_to_box(deg_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None})
-        prev_state["tok"] = "rad"
-        return _pad_lr(_render_sqrt(eb, db, font_pt, dpi), round(0.04 * em_px), round(0.04 * em_px))
-
-    if local == "sSup":
-        e_el = node.find(_m_tag("e"))
-        sup_el = node.find(_m_tag("sup"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        sp = _omml_to_box(sup_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sup_el is not None else None
-        prev_state["tok"] = "sup"
-        return _render_script(eb, None, sp, font_pt, dpi)
-
-    if local == "sSub":
-        e_el = node.find(_m_tag("e"))
-        sub_el = node.find(_m_tag("sub"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        sb = _omml_to_box(sub_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sub_el is not None else None
-        prev_state["tok"] = "sub"
-        return _render_script(eb, sb, None, font_pt, dpi)
-
-    if local == "sSubSup":
-        e_el = node.find(_m_tag("e"))
-        sub_el = node.find(_m_tag("sub"))
-        sup_el = node.find(_m_tag("sup"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        sb = _omml_to_box(sub_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sub_el is not None else None
-        sp = _omml_to_box(sup_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sup_el is not None else None
-        prev_state["tok"] = "subsup"
-        return _render_script(eb, sb, sp, font_pt, dpi)
-
-    if local == "d":
-        dpr = node.find(_m_tag("dPr"))
-        beg, end, sep = "(", ")", "|"
-        if dpr is not None:
-            b_el = dpr.find(_m_tag("begChr"))
-            e_el = dpr.find(_m_tag("endChr"))
-            s_el = dpr.find(_m_tag("sepChr"))
-            if b_el is not None:
-                beg = b_el.get(_m_tag("val"), "")
-            if e_el is not None:
-                end = e_el.get(_m_tag("val"), "")
-            if s_el is not None:
-                sep = s_el.get(_m_tag("val"), "")
-        elems = node.findall(_m_tag("e"))
-        parts: list[EqBox | None] = []
-        for idx, el in enumerate(elems):
-            if idx > 0 and sep:
-                sb = _render_mask(sep, font_pt, dpi, cache=cache)
-                parts.append(_pad_lr(sb, round(0.08 * em_px), round(0.08 * em_px)))
-            parts.append(_omml_to_box(el, font_pt, dpi, level, cache, {"tok": None}))
-        body = _hbox(parts)
-        lb = _render_delim_glyph(beg, body, font_pt, dpi, cache)
-        rb = _render_delim_glyph(end, body, font_pt, dpi, cache)
-        prev_state["tok"] = ")" if end else "delim"
-        return _hbox([
-            _pad_lr(lb, 0, round(0.06 * em_px)) if lb else None,
-            body,
-            _pad_lr(rb, round(0.06 * em_px), 0) if rb else None,
-        ])
-
-    if local == "func":
-        fn = node.find(_m_tag("fName"))
-        e = node.find(_m_tag("e"))
-        fb = _omml_to_box(fn, font_pt, dpi, level, cache, {"tok": None}) if fn is not None else None
-        eb = _omml_to_box(e, font_pt, dpi, level, cache, {"tok": None}) if e is not None else None
-        prev_state["tok"] = "func"
-        return _hbox([fb, _space_box(round(0.08 * em_px)), eb])
-
-    if local == "nary":
-        op_ch = _m_val(node.find(_m_tag("naryPr")), "chr", "∫") or "∫"
-        op_tex = _UNICODE_TO_TEX.get(op_ch, r"\int ")
-        op_box = _render_mask(op_tex, font_pt * 1.45, dpi, use_math=True, cache=cache)
-        sub_el = node.find(_m_tag("sub"))
-        sup_el = node.find(_m_tag("sup"))
-        e_el = node.find(_m_tag("e"))
-        sb = _omml_to_box(sub_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sub_el is not None else None
-        sp = _omml_to_box(sup_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if sup_el is not None else None
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        op_full = _render_script(op_box, sb, sp, font_pt * 1.15, dpi)
-        prev_state["tok"] = "nary"
-        return _hbox([_pad_lr(op_full, 0, round(0.08 * em_px)), eb])
-
-    if local in ("limLow", "limUpp"):
-        e_el = node.find(_m_tag("e"))
-        lim_el = node.find(_m_tag("lim"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        lb = _omml_to_box(lim_el, max(6.5, font_pt * 0.58), dpi, level + 1, cache, {"tok": None}) if lim_el is not None else None
-        if eb is None:
-            return lb
-        if lb is None:
-            return eb
-        gap = max(2, round(0.08 * em_px))
-        w = max(eb.width, lb.width)
-        h = eb.height + gap + lb.height
-        out = np.zeros((h, w), dtype=np.uint8)
-        ex = (w - eb.width) // 2
-        lx = (w - lb.width) // 2
-        if local == "limLow":
-            out[0 : eb.height, ex : ex + eb.width] = np.maximum(out[0 : eb.height, ex : ex + eb.width], eb.alpha)
-            out[eb.height + gap :, lx : lx + lb.width] = np.maximum(out[eb.height + gap :, lx : lx + lb.width], lb.alpha)
-            asc = eb.ascent
-        else:
-            out[0 : lb.height, lx : lx + lb.width] = np.maximum(out[0 : lb.height, lx : lx + lb.width], lb.alpha)
-            out[lb.height + gap :, ex : ex + eb.width] = np.maximum(out[lb.height + gap :, ex : ex + eb.width], eb.alpha)
-            asc = lb.height + gap + eb.ascent
-        prev_state["tok"] = "lim"
-        return EqBox(out, asc, h - asc)
-
-    if local == "acc":
-        chr_val = _m_val(node.find(_m_tag("accPr")), "chr", "\u0302") or "\u0302"
-        e_el = node.find(_m_tag("e"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        prev_state["tok"] = "acc"
-        return _render_accent(eb, chr_val, font_pt, dpi)
-
-    if local == "bar":
-        pos = _m_val(node.find(_m_tag("barPr")), "pos", "top")
-        e_el = node.find(_m_tag("e"))
-        eb = _omml_to_box(e_el, font_pt, dpi, level, cache, {"tok": None}) if e_el is not None else None
-        prev_state["tok"] = "bar"
-        return _render_over_under_bar(eb, pos != "bot", font_pt, dpi)
-
-    if local == "m":
-        col_jc: list[str] = []
-        mpr = node.find(_m_tag("mPr"))
-        if mpr is not None:
-            mcs = mpr.find(_m_tag("mcs"))
-            if mcs is not None:
-                for mc in mcs.findall(_m_tag("mc")):
-                    mcpr = mc.find(_m_tag("mcPr"))
-                    cnt = int(_m_val(mcpr, "count", "1") or "1")
-                    jc = _m_val(mcpr, "mcJc", "center")
-                    col_jc.extend([jc] * cnt)
-        grid: list[list[EqBox | None]] = []
-        for mr in node.findall(_m_tag("mr")):
-            cells = mr.findall(_m_tag("e"))
-            if not cells:
-                cells = [mc.find(_m_tag("e")) for mc in mr.findall(_m_tag("mc"))]
-            grid.append([
-                _omml_to_box(c, font_pt, dpi, level, cache, {"tok": None}) if c is not None else None
-                for c in cells
-            ])
-        if not grid:
-            return None
-        ncols = max(len(r) for r in grid)
-        col_w = [max((r[c].width if c < len(r) and r[c] is not None else 0) for r in grid) for c in range(ncols)]
-        row_h = [max((cell.height if cell is not None else round(em_px)) for cell in r) for r in grid]
-        c_gap = max(8, round(0.95 * em_px))
-        r_gap = max(5, round(0.36 * em_px))
-        total_w = min(MAX_PREVIEW_W, sum(col_w) + c_gap * max(0, ncols - 1))
-        total_h = min(MAX_PREVIEW_H, sum(row_h) + r_gap * max(0, len(grid) - 1))
-        out = np.zeros((total_h, total_w), dtype=np.uint8)
-        y = 0
-        for r_idx, r in enumerate(grid):
-            x = 0
-            rh = row_h[r_idx]
-            if y >= total_h:
-                break
-            for c_idx in range(ncols):
-                if x >= total_w:
-                    break
-                cell = r[c_idx] if c_idx < len(r) else None
-                if cell is not None:
-                    jc = col_jc[c_idx] if c_idx < len(col_jc) else "left"
-                    if jc == "center":
-                        cx = x + (col_w[c_idx] - cell.width) // 2
-                    elif jc == "right":
-                        cx = x + (col_w[c_idx] - cell.width)
-                    else:
-                        cx = x
-                    cy = y + (rh - cell.height) // 2
-                    wf = min(cell.width, total_w - cx)
-                    hf = min(cell.height, total_h - cy)
-                    if wf > 0 and hf > 0:
-                        out[cy : cy + hf, cx : cx + wf] = np.maximum(
-                            out[cy : cy + hf, cx : cx + wf], cell.alpha[:hf, :wf]
-                        )
-                x += col_w[c_idx] + c_gap
-            y += rh + r_gap
-        asc = round(total_h * 0.5) + round(0.26 * em_px)
-        prev_state["tok"] = "m"
-        return EqBox(out, asc, total_h - asc)
-
-    if local == "eqArr":
-        rows = [_omml_to_box(el, font_pt, dpi, level, cache, {"tok": None}) for el in node.findall(_m_tag("e"))]
-        rows = [r for r in rows if r is not None]
-        if not rows:
-            return None
-        row_gap = max(5, round(0.36 * em_px))
-        w = min(MAX_PREVIEW_W, max(r.width for r in rows))
-        h = min(MAX_PREVIEW_H, sum(r.height for r in rows) + row_gap * (len(rows) - 1))
-        out = np.zeros((h, w), dtype=np.uint8)
-        y = 0
-        for r in rows:
-            if y >= h:
-                break
-            wf = min(r.width, w)
-            hf = min(r.height, h - y)
-            out[y : y + hf, 0:wf] = np.maximum(out[y : y + hf, 0:wf], r.alpha[:hf, :wf])
-            y += r.height + row_gap
-        asc = round(h * 0.5) + round(0.26 * em_px)
-        prev_state["tok"] = "eqArr"
-        return EqBox(out, asc, h - asc)
-
-    return _hbox([_omml_to_box(c, font_pt, dpi, level, cache, prev_state) for c in node])
-
-
-def render_omml_png(omml_node, font_pt: int, cache: dict) -> tuple[bytes, float, float, float] | None:
-    box = None
-    try:
-        box = _omml_to_box(omml_node, float(font_pt), PREVIEW_DPI, 0, cache, {"tok": None})
-    except Exception:
-        box = None
-    if box is None or box.width <= 0 or box.height <= 0:
-        plain = "".join(t.text for t in omml_node.iter(_m_tag("t")) if t.text).strip()
-        if plain:
-            box = _render_mask(plain, float(font_pt), PREVIEW_DPI, use_text_font=True, cache=cache)
-    if box is None or box.width <= 0 or box.height <= 0:
-        return None
-
-    pad_x = max(4, round(PREVIEW_DPI * 0.010))
-    pad_y = max(4, round(PREVIEW_DPI * 0.010))
-    h, w = box.alpha.shape
-    full_a = np.zeros((h + 2 * pad_y, w + 2 * pad_x), dtype=np.uint8)
-    full_a[pad_y : pad_y + h, pad_x : pad_x + w] = box.alpha
-    rgba = np.zeros((full_a.shape[0], full_a.shape[1], 4), dtype=np.uint8)
-    rgba[:, :, 3] = full_a
-
-    buf = io.BytesIO()
-    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", dpi=(PREVIEW_DPI, PREVIEW_DPI))
-    width_pt = rgba.shape[1] * 72.0 / PREVIEW_DPI
-    height_pt = rgba.shape[0] * 72.0 / PREVIEW_DPI
-    descent_pt = (box.descent + pad_y) * 72.0 / PREVIEW_DPI
-    return buf.getvalue(), width_pt, height_pt, descent_pt
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# 4. DUONG ONG CHUYEN DOI TOAN BO FILE .DOCX
-# ══════════════════════════════════════════════════════════════════════════════
-
-def _rels_path_for(xml_name: str) -> str:
+def _rels_path_for(xml_name):
     return posixpath.join(posixpath.dirname(xml_name), "_rels", posixpath.basename(xml_name) + ".rels")
 
 
-def _next_rid(rel_root, prefix: str = "rId") -> str:
-    used = {el.get("Id", "") for el in rel_root if el.tag.endswith("Relationship")}
-    n = 1
-    while f"{prefix}{n}" in used:
-        n += 1
-    return f"{prefix}{n}"
-
-
-def _ensure_default_ct(ct_root, ext: str, content_type: str) -> None:
-    ext_low = ext.lower()
+def _ensure_default_ct(ct_root, ext, content_type):
     for el in ct_root:
-        if el.tag.endswith("Default") and (el.get("Extension", "").lower() == ext_low):
+        if el.tag.endswith("Default") and el.get("Extension", "").lower() == ext:
             return
-    etree.SubElement(ct_root, f"{{{CT_NS}}}Default", Extension=ext_low, ContentType=content_type)
+    ct_root.insert(0, ct_root.makeelement(f"{{{CT_NS}}}Default", Extension=ext, ContentType=content_type))
 
 
-def _in_fallback(elem) -> bool:
-    cur = elem.getparent()
-    fb_tag = f"{{{MC_NS}}}Fallback"
-    while cur is not None:
-        if cur.tag == fb_tag:
-            return True
-        cur = cur.getparent()
-    return False
+def _in_fallback(elem):
+    return any(a.tag == f"{{{MC_NS}}}Fallback" for a in elem.iterancestors())
 
 
-def _make_ole_run(
-    ole_rid: str,
-    img_rid: str | None,
-    shape_id: str,
-    obj_id: str,
-    width_pt: float,
-    height_pt: float,
-    descent_pt: float,
-) -> etree._Element:
-    run = etree.Element(f"{{{W_NS}}}r")
-    pos_hp = round(-descent_pt * 2.0)
-    if pos_hp != 0:
-        rpr = etree.SubElement(run, f"{{{W_NS}}}rPr")
-        etree.SubElement(rpr, f"{{{W_NS}}}position").set(f"{{{W_NS}}}val", str(pos_hp))
+def _shapetype():
+    st = etree.Element(f"{{{V_NS}}}shapetype", nsmap={"v": V_NS, "o": O_NS})
+    st.set("id", "_x0000_t75")
+    st.set("coordsize", "21600,21600")
+    st.set(f"{{{O_NS}}}spt", "75")
+    st.set(f"{{{O_NS}}}preferrelative", "t")
+    st.set("path", "m@4@5l@4@11@9@11@9@5xe")
+    st.set("filled", "f")
+    st.set("stroked", "f")
+    etree.SubElement(st, f"{{{V_NS}}}stroke").set("joinstyle", "miter")
+    return st
 
-    w_obj = etree.SubElement(run, f"{{{W_NS}}}object")
-    w_obj.set(f"{{{W_NS}}}dxaOrig", str(max(100, round(width_pt * 20))))
-    w_obj.set(f"{{{W_NS}}}dyaOrig", str(max(100, round(height_pt * 20))))
 
-    v_shape = etree.SubElement(w_obj, f"{{{V_NS}}}shape")
-    v_shape.set("id", shape_id)
-    v_shape.set("type", "#_x0000_t75")
-    v_shape.set("style", f"width:{width_pt:.2f}pt;height:{height_pt:.2f}pt")
-    v_shape.set(f"{{{O_NS}}}ole", "")
-    if img_rid:
-        im = etree.SubElement(v_shape, f"{{{V_NS}}}imagedata")
-        im.set(f"{{{R_NS}}}id", img_rid)
-        im.set(f"{{{O_NS}}}title", "")
+def _make_ole_run(ole_rid, img_rid, seq, width_pt, height_pt, descent_pt, add_shapetype):
+    nsmap = {"w": W_NS, "v": V_NS, "o": O_NS, "r": R_NS}
+    run = etree.Element(_w("r"), nsmap=nsmap)
+    rpr = etree.SubElement(run, _w("rPr"))
+    pos = round(-descent_pt * 2.0)
+    if pos:
+        etree.SubElement(rpr, _w("position")).set(_w("val"), str(pos))
 
-    ole = etree.SubElement(w_obj, f"{{{O_NS}}}OLEObject")
-    ole.set("Type", "Embed")
-    ole.set("ProgID", "Equation.DSMT4")
-    ole.set("ShapeID", shape_id)
-    ole.set("DrawAspect", "Content")
-    ole.set("ObjectID", obj_id)
+    obj = etree.SubElement(run, _w("object"))
+    obj.set(_w("dxaOrig"), str(round(width_pt * 20)))
+    obj.set(_w("dyaOrig"), str(round(height_pt * 20)))
+    if add_shapetype:
+        obj.append(_shapetype())
+    shape_id = f"_x0000_i{seq}"
+    shape = etree.SubElement(obj, f"{{{V_NS}}}shape")
+    shape.set("id", shape_id)
+    shape.set("type", "#_x0000_t75")
+    shape.set("style", f"width:{width_pt:.2f}pt;height:{height_pt:.2f}pt")
+    shape.set(f"{{{O_NS}}}ole", "")
+    image = etree.SubElement(shape, f"{{{V_NS}}}imagedata")
+    image.set(f"{{{R_NS}}}id", img_rid)
+    image.set(f"{{{O_NS}}}title", "")
+    ole = etree.SubElement(obj, f"{{{O_NS}}}OLEObject")
+    for key, value in (("Type", "Embed"), ("ProgID", "Equation.DSMT4"), ("ShapeID", shape_id),
+                       ("DrawAspect", "Content"), ("ObjectID", f"_{1860162412 + seq}")):
+        ole.set(key, value)
     ole.set(f"{{{R_NS}}}id", ole_rid)
     return run
+
+
+def _center_paragraph(para, jc):
+    if para is None or para.tag != _w("p"):
+        return
+    ppr = para.find(_w("pPr"))
+    if ppr is None:
+        ppr = etree.Element(_w("pPr"))
+        para.insert(0, ppr)
+    if ppr.find(_w("jc")) is not None:
+        return
+    el = etree.Element(_w("jc"))
+    el.set(_w("val"), jc)
+    after = {_w(n) for n in ("textDirection", "textAlignment", "textboxTightWrap", "outlineLvl",
+                             "divId", "cnfStyle", "rPr", "sectPr", "pPrChange")}
+    for i, child in enumerate(ppr):
+        if child.tag in after:
+            ppr.insert(i, el)
+            return
+    ppr.append(el)
+
+
+def _replace(old, new_nodes):
+    parent = old.getparent()
+    idx = parent.index(old)
+    tail = old.tail
+    parent.remove(old)
+    for offset, node in enumerate(new_nodes):
+        parent.insert(idx + offset, node)
+    if new_nodes:
+        new_nodes[-1].tail = tail
 
 
 def convert_docx(input_path: Path, output_path: Path, font_pt: int = 12) -> dict:
@@ -1836,137 +956,114 @@ def convert_docx(input_path: Path, output_path: Path, font_pt: int = 12) -> dict
     with zipfile.ZipFile(input_path, "r") as zin:
         entries = {info.filename: zin.read(info.filename) for info in zin.infolist()}
 
-    existing_names = set(entries.keys())
-    ole_idx = 1
-    while f"word/embeddings/oleObject{ole_idx}.bin" in existing_names:
-        ole_idx += 1
-    img_idx = 1
-    while f"word/media/mt_preview_{img_idx}.png" in existing_names:
-        img_idx += 1
-
+    stats = {"omml_before": 0, "mt_added": 0, "images_added": 0, "errors": 0, "skipped": 0,
+             "messages": []}
     ct_path = "[Content_Types].xml"
     ct_root = etree.fromstring(entries[ct_path], parser=parser)
-    ct_changed = False
 
-    stats = {
-        "omml_before": 0,
-        "mt_added": 0,
-        "images_added": 0,
-        "errors": 0,
-        "skipped": 0,
-    }
-    shape_seq = 1025
-    obj_seq = 1860162412
-    render_cache: dict = {}
+    used_shape_ids = set()
+    for name, data in entries.items():
+        if TARGET_XML_RE.match(name):
+            used_shape_ids.update(int(n) for n in re.findall(rb"_x0000_[is](\d+)", data))
+    seq = max(used_shape_ids | {1024})
+    file_idx = 0
+    cache = {}          # cong thuc giong nhau dung chung 1 file OLE + 1 anh
 
-    for xml_name in list(entries.keys()):
+    def next_free(pattern):
+        nonlocal file_idx
+        while True:
+            file_idx += 1
+            if pattern.format(file_idx) not in entries:
+                return pattern.format(file_idx)
+
+    for xml_name in list(entries):
         if not TARGET_XML_RE.match(xml_name):
             continue
         try:
             root = etree.fromstring(entries[xml_name], parser=parser)
         except etree.XMLSyntaxError:
             continue
-
-        omath_list = [om for om in root.iter(_m_tag("oMath")) if not _in_fallback(om)]
-        if not omath_list:
+        equations = [om for om in root.iter(_m("oMath")) if not _in_fallback(om)]
+        if not equations:
             continue
 
         rels_name = _rels_path_for(xml_name)
         if rels_name in entries:
-            rel_root = etree.fromstring(entries[rels_name], parser=parser)
+            rels = etree.fromstring(entries[rels_name], parser=parser)
         else:
-            rel_root = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+            rels = etree.Element(f"{{{REL_NS}}}Relationships", nsmap={None: REL_NS})
+        used_rids = {el.get("Id") for el in rels}
+        part_rids = {}
+        need_shapetype = b'id="_x0000_t75"' not in entries[xml_name]
+        changed = False
+        display_paras = []
 
-        xml_changed = False
-        rels_changed = False
+        def add_rel(rel_type, path):
+            if path in part_rids:
+                return part_rids[path]
+            n = len(used_rids) + 1
+            while f"rIdMt{n}" in used_rids:
+                n += 1
+            rid = f"rIdMt{n}"
+            used_rids.add(rid)
+            part_rids[path] = rid
+            etree.SubElement(rels, f"{{{REL_NS}}}Relationship", Id=rid, Type=rel_type,
+                             Target=posixpath.relpath(path, posixpath.dirname(xml_name)))
+            return rid
 
-        for om in omath_list:
+        for om in equations:
             stats["omml_before"] += 1
             try:
-                mtef_bytes = MtefEncoder(full_pt=font_pt).encode_omml(om)
-                if not mtef_bytes:
+                row = parse_row(om)
+                if not row:
                     stats["skipped"] += 1
                     continue
-
-                ole_bytes = make_mathtype_ole(mtef_bytes)
-                bin_rel_target = f"embeddings/oleObject{ole_idx}.bin"
-                bin_zip_path = f"word/{bin_rel_target}"
-                entries[bin_zip_path] = ole_bytes
-                existing_names.add(bin_zip_path)
-                ole_idx += 1
-
-                ole_rid = _next_rid(rel_root, "rIdMt")
-                etree.SubElement(
-                    rel_root, f"{{{REL_NS}}}Relationship",
-                    Id=ole_rid, Type=OLE_REL_TYPE, Target=bin_rel_target,
-                )
-                rels_changed = True
-
-                prev = render_omml_png(om, font_pt=font_pt, cache=render_cache)
-                img_rid = None
-                if prev is not None:
-                    png_bytes, width_pt, height_pt, descent_pt = prev
-                    img_rel_target = f"media/mt_preview_{img_idx}.png"
-                    img_zip_path = f"word/{img_rel_target}"
-                    entries[img_zip_path] = png_bytes
-                    existing_names.add(img_zip_path)
-                    img_idx += 1
-
-                    img_rid = _next_rid(rel_root, "rIdMtImg")
-                    etree.SubElement(
-                        rel_root, f"{{{REL_NS}}}Relationship",
-                        Id=img_rid, Type=IMG_REL_TYPE, Target=img_rel_target,
-                    )
+                mtef = encode_mtef(row, font_pt)
+                if mtef not in cache:
+                    wmf, width, height, descent = render_preview(row, font_pt)
+                    ole_path = next_free("word/embeddings/oleObject{}.bin")
+                    entries[ole_path] = make_mathtype_ole(mtef)
+                    img_path = next_free("word/media/mt_preview_{}.wmf")
+                    entries[img_path] = wmf
+                    cache[mtef] = (ole_path, img_path, width, height, descent)
                     stats["images_added"] += 1
-                else:
-                    width_pt, height_pt, descent_pt = 24.0, float(font_pt) * 1.4, float(font_pt) * 0.3
-
-                shape_id = f"_x0000_i{shape_seq}"
-                shape_seq += 1
-                obj_id = f"_{obj_seq}"
-                obj_seq += 1
-
-                ole_run = _make_ole_run(
-                    ole_rid, img_rid, shape_id, obj_id, width_pt, height_pt, descent_pt
-                )
-
-                replace_node = om
+                ole_path, img_path, width, height, descent = cache[mtef]
+                seq += 1
+                run = _make_ole_run(add_rel(OLE_REL_TYPE, ole_path), add_rel(IMG_REL_TYPE, img_path),
+                                    seq, width, height, descent, need_shapetype)
+                need_shapetype = False
                 parent = om.getparent()
-                if parent is not None and parent.tag == _m_tag("oMathPara"):
-                    replace_node = parent
-                    parent = parent.getparent()
-                if parent is None:
-                    stats["skipped"] += 1
-                    continue
-
-                idx = list(parent).index(replace_node)
-                parent.remove(replace_node)
-                parent.insert(idx, ole_run)
-
+                if parent.tag == _m("oMathPara") and parent not in [p for p, _ in display_paras]:
+                    display_paras.append((parent, _prop(parent, "oMathParaPr", "jc", "center")))
+                _replace(om, [run])
                 stats["mt_added"] += 1
-                xml_changed = True
-                ct_changed = True
-            except Exception:
+                changed = True
+            except Exception as exc:          # giu nguyen cong thuc Word neu khong chuyen duoc
                 stats["errors"] += 1
+                if len(stats["messages"]) < 10:
+                    stats["messages"].append(f"cong thuc {stats['omml_before']}: {exc}")
 
-        if xml_changed:
-            entries[xml_name] = etree.tostring(
-                root, xml_declaration=True, encoding="UTF-8", standalone=True
-            )
-        if rels_changed:
-            entries[rels_name] = etree.tostring(
-                rel_root, xml_declaration=True, encoding="UTF-8", standalone=True
-            )
+        # go lop m:oMathPara nhung giu lai moi cong thuc / run ben trong
+        for para_node, jc in display_paras:
+            if any(True for _ in para_node.iter(_m("oMath"))):
+                continue
+            holder = para_node.getparent()
+            keep = [c for c in para_node if c.tag != _m("oMathParaPr")]
+            only_math = not "".join(t.text or "" for t in holder.iter(_w("t"))).strip()
+            _replace(para_node, keep)
+            if only_math:
+                _center_paragraph(holder, {"centerGroup": "center"}.get(jc, jc or "center"))
 
-    if ct_changed:
+        if changed:
+            entries[xml_name] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+            entries[rels_name] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    if stats["mt_added"]:
         _ensure_default_ct(ct_root, "bin", "application/vnd.openxmlformats-officedocument.oleObject")
-        _ensure_default_ct(ct_root, "png", "image/png")
-        entries[ct_path] = etree.tostring(
-            ct_root, xml_declaration=True, encoding="UTF-8", standalone=True
-        )
+        _ensure_default_ct(ct_root, "wmf", "image/x-wmf")
+        entries[ct_path] = etree.tostring(ct_root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
     with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
         for name, data in entries.items():
             zout.writestr(name, data)
-
     return stats
