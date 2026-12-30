@@ -529,7 +529,7 @@ def _analyze_docx(raw_bytes: bytes, filename: str, capture_ref_templates: bool =
                         entry["media"] = _inspect_media(ip, mbytes)
                         if (
                             capture_ref_templates
-                            and len(report["sample_media_b64"]) < 2
+                            and entry["index"] in {6, 22, 45, 47, 52, 55}
                             and entry["media"]["ext"] in (".wmf", ".emf")
                             and len(mbytes) <= 6000
                         ):
