@@ -1290,4 +1290,4 @@ async def compare_docx(file: UploadFile = File(...)):
     return result
 
     import compare_tool
-compare_tool.register_compare_routes(app)
+    compare_tool.register_compare_routes(app)
