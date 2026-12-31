@@ -161,7 +161,7 @@
         <option value="auto" id="optAuto">Theo văn bản gốc (mặc định)</option>
         <option value="11">11 pt</option>
         <option value="12">12 pt</option>
-        <option value="13" selected>13 pt (mặc định)</option>
+        <option value="13" id="opt13" selected>13 pt (mặc định)</option>
         <option value="14">14 pt</option>
       </select>
     </div>
@@ -231,6 +231,7 @@
       const allowAuto = !fromLatex && target === 'omml';
       optAuto.hidden = !allowAuto;
       optAuto.disabled = !allowAuto;
+      document.getElementById('opt13').textContent = allowAuto ? '13 pt' : '13 pt (mặc định)';
       if (!allowAuto && fontPt.value === 'auto') {
         fontPt.value = '13';
       }
