@@ -2,6 +2,7 @@
 import io
 import os
 import re
+import time
 
 from google import genai
 from google.genai import errors, types
@@ -10,6 +11,7 @@ from pypdf import PdfReader, PdfWriter
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 MAX_PAGES = int(os.getenv("PDF_MAX_PAGES", "20"))
 PAGES_PER_CALL = 3
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash")
 
 PROMPT = r"""Chép lại CHÍNH XÁC nội dung PDF thành LaTeX.
 - Không giải bài, không sửa lỗi, không tóm tắt, không thêm bớt.
@@ -24,6 +26,19 @@ def _clean(text: str) -> str:
     text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text.strip())
     m = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", text, re.DOTALL)
     return (m.group(1) if m else text).strip()
+
+
+def _generate(client, contents):
+    """Qua tai (500/503): thu lai model chinh 3 lan, roi chuyen sang model du phong."""
+    plan = [(MODEL, 2), (MODEL, 5), (MODEL, 0), (FALLBACK_MODEL, 3), (FALLBACK_MODEL, 0)]
+    for n, (model, wait) in enumerate(plan):
+        try:
+            return client.models.generate_content(model=model, contents=contents)
+        except errors.APIError as exc:
+            print(f"Gemini {model} loi {exc.code}: {exc}", flush=True)
+            if exc.code not in (500, 503) or n == len(plan) - 1:
+                raise
+            time.sleep(wait)
 
 
 def pdf_to_latex(data: bytes) -> str:
@@ -50,9 +65,9 @@ def pdf_to_latex(data: bytes) -> str:
             writer.add_page(reader.pages[i])
         writer.write(buf)
         try:
-            resp = client.models.generate_content(
-                model=MODEL,
-                contents=[types.Part.from_bytes(data=buf.getvalue(), mime_type="application/pdf"), PROMPT],
+            resp = _generate(
+                client,
+                [types.Part.from_bytes(data=buf.getvalue(), mime_type="application/pdf"), PROMPT],
             )
         except errors.APIError as exc:
             if exc.code == 429:
