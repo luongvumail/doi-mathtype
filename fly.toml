@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for mathtype on 2026-12-31T07:34:55Z
+# fly.toml app configuration file generated for mathtypevn on 2026-12-31T07:43:47Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'mathtype'
+app = 'mathtypevn'
 primary_region = 'sin'
 
 [build]
