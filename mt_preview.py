@@ -734,13 +734,17 @@ def fenced(body, beg, end, size):
 
 
 def over_mark(body, kind, size):
-    """Gach tren, gach duoi, mu goc, cung, vec-to — ve bang da giac khep kin muot."""
+    """Gach tren, gach duoi, mu goc, cung, vec-to."""
     lw = 0.044 * size
     w = max(body.w, 0.45 * size)
     b = Box(w)
     b.put(body, (w - body.w) / 2, 0)
-    top = -max(body.a, 0.48 * size) - 0.09 * size
+
+    # Dong bo cao do cho chu in hoa (A, B, C, D, E...) de dau mu thang hang ngang nhau
+    base_a = 0.68 * size if (0.60 * size <= body.a <= 0.72 * size) else max(body.a, 0.48 * size)
+    top = -base_a - (0.14 if kind == "hat" else 0.09) * size
     pw = 0.042 * size
+
     if kind == "under":
         y = body.d + 0.09 * size
         b.ops.append(line(0, y + pw / 2, w, y + pw / 2, pw))
@@ -750,15 +754,23 @@ def over_mark(body, kind, size):
         b.ops.append(line(0.02 * size, top - pw / 2, w, top - pw / 2, pw))
         b.a = -top + pw
         return b
-    rise = 0.20 * size
+
     if kind == "hat":
-        # Mu goc 6 dinh khop dinh nhon sac net
-        x0, xm, x1 = 0.03 * w, 0.50 * w, 0.97 * w
-        b.ops.append(("p", [
-            (x0, top), (xm, top - rise - lw), (x1, top),
-            (x1 - 0.6 * lw, top + 0.6 * lw), (xm, top - rise + 0.2 * lw), (x0 + 0.6 * lw, top + 0.6 * lw),
-        ]))
-    elif kind == "arc":
+        # Dung glyph '^' (0x5E) cua Times New Roman co gian ngang -> khu rang cua ClearType sac net nhu MathType
+        is_italic = any(op[0] == "t" and op[3] in ("I", "BI", "SI", "VI") for op in body.ops)
+        slant_dx = (0.065 if w <= 0.90 * size else 0.045) * size if is_italic else 0.0
+        hat_w = max(0.50 * size, 0.86 * w)
+        font_h = 0.46 * size if w <= 1.0 * size else min(0.56 * size, 0.46 * size + 0.05 * (w - size))
+        lf_w = 0.94 * hat_w
+        hx = (w - hat_w) / 2.0 + slant_dx
+        base_y = top + 0.25 * font_h
+        b.ops.append(("t", hx, base_y, "R", font_h, b"^", hat_w, lf_w))
+        b.a = -top + 0.44 * font_h
+        b.w = max(b.w, hx + hat_w)
+        return b
+
+    rise = 0.20 * size
+    if kind == "arc":
         pts = _curve(24, lambda t: w * (0.02 + 0.96 * t),
                      lambda t: top - rise * math.sin(math.pi * t) ** 0.62)
         b.ops += _ribbon(pts, 0.023 * size, taper=0.45)
@@ -775,7 +787,7 @@ def over_mark(body, kind, size):
         ]))
     b.a = -top + rise + lw
     return b
-
+    
 
 def grid(rows, aligns, size):
     """Ma tran / he phuong trinh. rows: list[list[Box]]."""
