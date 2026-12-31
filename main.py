@@ -262,7 +262,7 @@ def _docx_response(out_path: Path, stem: str, target_norm: str, res: dict, pt: i
 def health_check():
     return {
         "status": "ok",
-        "engine": "mt_engine_v10",
+        "engine": "mt_engine_v11",
         "formats": ["mathtype", "omml", "latex"],
         "input_modes": ["docx", "tex", "latex_paste"],
     }
@@ -270,7 +270,7 @@ def health_check():
 
 @app.get("/api/check-tool")
 def check_tool():
-    return {"found": True, "engine": "mt_engine_v10 (MathType <-> Word Equation <-> LaTeX + Paste .tex)"}
+    return {"found": True, "engine": "mt_engine_v11 (MathType <-> Word Equation <-> LaTeX + Paste .tex)"}
 
 
 @app.get("/", response_class=HTMLResponse)

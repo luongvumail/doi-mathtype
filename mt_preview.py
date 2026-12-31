@@ -30,7 +30,8 @@ _FACES = {
     "BI": ("Times New Roman", 0, 1, 700, FM.BI),
     "S": ("Symbol", 2, 0, 400, FM.S),
     "SI": ("Symbol", 2, 1, 400, FM.S),
-    "X": ("MT Extra", 2, 0, 400, _MTEXTRA),
+    "X": ("MT Extra", 1, 0, 400, _MTEXTRA),
+    "YG": ("Yu Gothic", 128, 0, 400, {}),
     "E": ("Euclid Math Two", 2, 0, 400, {}),
     "VR": ("Times New Roman", 163, 0, 400, FM.R),   # tieng Viet (cp1258)
     "VI": ("Times New Roman", 163, 1, 400, FM.I),
@@ -252,6 +253,13 @@ def double_struck(letter, size):
     x0, y0, x1, y1 = lines[letter]
     b.ops += _ribbon([(x0 * size, -y0 * size), (x1 * size, -y1 * size)], 0.018 * size)
     return b
+
+
+def yugothic_symbol(ch, size):
+    """Ky hieu dong dang ∽ (U+223D): dung glyph Yu Gothic (Shift-JIS 0x81 0xE4) giong het MathType 7.4."""
+    raw = ch.encode("cp932")
+    w = 1.00 * size
+    return Box(w, 0.55 * size, 0.05 * size, [("t", 0.0, 0.0, "YG", size, raw, w, 0.0)])
 
 
 # ── Cau truc (hieu chinh theo thong so MathType 7.4) ─────────────────────────
@@ -732,68 +740,21 @@ def over_mark(body, kind, size):
     slant_dx = (0.065 if w <= 0.90 * size else 0.080) * size if is_italic else 0.0
 
     if kind == "hat":
-        if w <= 0.92 * size:
-            # 1 ky tu (A, B, C, D): dung glyph '^' (Times New Roman) khu rang cua ClearType sac nhon
-            hat_w = max(0.50 * size, 0.86 * w)
-            font_h = 0.46 * size
-            lf_w = 0.94 * hat_w
-            hx = (w - hat_w) / 2.0 + slant_dx
-            base_y = top + 0.25 * font_h
-            b.ops.append(("t", hx, base_y, "R", font_h, b"^", hat_w, lf_w))
-            b.a = -top + 0.44 * font_h
-            b.w = max(b.w, hx + hat_w)
-            return b
-        # Nhieu ky tu (AOB, AMB, xOy): dau mu chevron vuot nhon 2 dau + khung xuong 1px (khong co chan ngang be)
-        rise_h = min(0.185 * size, 0.145 * size + 0.015 * (w - size))
-        apex_th = 0.060 * size
-        tip_th = 0.012 * size
-        pad_side = 0.03 * w
-        x0 = pad_side + slant_dx * 0.55
-        x1 = w - pad_side + slant_dx * 0.55
-        xm = (x0 + x1) / 2.0
-        y_apex = top - rise_h
-        poly = [
-            (x0, top),
-            (xm, y_apex),
-            (x1, top),
-            (x1, top + tip_th),
-            (xm, y_apex + apex_th),
-            (x0, top + tip_th),
-        ]
-        spine = [
-            (x0 + 0.02 * (x1 - x0), top + tip_th * 0.4),
-            (xm, y_apex + apex_th * 0.45),
-            (x1 - 0.02 * (x1 - x0), top + tip_th * 0.4),
-        ]
-        b.ops.append(("l", spine, 0.0))
-        b.ops.append(("p", poly))
-        b.a = -y_apex + 0.02 * size
-        b.w = max(b.w, x1 + 0.02 * size)
+        # Dung truc tiep glyph 0xB7 cua font MT Extra (khop 100% WMF goc cua MathType 7.4 -> khu rang cua ClearType)
+        cap_a = 0.668 * size if (0.60 * size <= body.a <= 0.72 * size) else max(body.a, 0.48 * size)
+        mark_y = -(cap_a - 0.324 * size)
+        lf_w = max(0.24 * size, 0.435 * w)
+        b.ops.append(("t", -0.02 * size, mark_y, "X", size, b"\xb7", 0.0, lf_w))
+        b.a = max(b.a, cap_a + 0.31 * size)
         return b
 
     if kind == "arc":
-        # Cung tron dang trang khuyet (day vua o dinh vom, vuot thon muot 2 dau) + khung xuong 1px khong bao gio dut net
-        rise_a = min(0.185 * size, 0.145 * size + 0.015 * max(0.0, w - size))
-        crown_th = 0.062 * size
-        pad_side = 0.05 * w
-        x0 = pad_side + slant_dx
-        x1 = w - pad_side + slant_dx
-        n_seg = 28
-        upper, lower, spine = [], [], []
-        for k in range(n_seg + 1):
-            t = k / n_seg
-            x = x0 + (x1 - x0) * t
-            s = math.sin(math.pi * t)
-            y_top = top - rise_a * (s ** 0.85)
-            th = crown_th * (0.18 + 0.82 * (s ** 1.05))
-            upper.append((x, y_top))
-            lower.append((x, y_top + th))
-            if 0.03 <= t <= 0.97:
-                spine.append((x, y_top + th * 0.45))
-        b.ops.append(("l", spine, 0.0))
-        b.ops.append(("p", upper + lower[::-1]))
-        b.a = -(top - rise_a) + 0.02 * size
-        b.w = max(b.w, x1 + 0.02 * size)
+        # Dung truc tiep glyph 0xBB cua font MT Extra (khop 100% WMF goc cua MathType 7.4 -> cong muot ClearType)
+        cap_a = 0.668 * size if (0.60 * size <= body.a <= 0.72 * size) else max(body.a, 0.48 * size)
+        mark_y = -(cap_a - 0.324 * size)
+        lf_w = max(0.32 * size, 0.574 * w)
+        b.ops.append(("t", -0.024 * size, mark_y, "X", size, b"\xbb", 0.0, lf_w))
+        b.a = max(b.a, cap_a + 0.31 * size)
         return b
 
     rise = 0.18 * size

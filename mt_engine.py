@@ -160,7 +160,7 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int | None]] = {
     "Ω": (TF_UCGREEK, 0x03A9, 0x57),
     "∥": (TF_SYMBOL, 0x2225, None),
     "△": (TF_UCGREEK, 0x0394, 0x44),
-    "∽": (TF_SYMBOL, 0x223C, 0x7E),
+    "∽": (None, 0x223D, None),
     "≅": (TF_SYMBOL, 0x2245, 0x40),
     "∼": (TF_SYMBOL, 0x223C, 0x7E),
     "∝": (TF_SYMBOL, 0x221D, 0xB5),
@@ -200,7 +200,7 @@ _KNOWN_FUNCS = (
     "log", "ln", "lg", "lim", "max", "min", "exp", "det", "mod",
 )
 _VN_TEXT_WORDS = {"BCNN", "UCLN"}
-_ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅", "⟹": "⇒", "⟸": "⇐", "⟺": "⇔", "⟶": "→", "⟵": "←", "⟷": "↔", "⩽": "≤", "⩾": "≥", "∡": "∠", "∗": "*", "∙": "⋅", "⋆": "*", "∖": "\\"}
+_ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅", "⟹": "⇒", "⟸": "⇐", "⟺": "⇔", "⟶": "→", "⟵": "←", "⟷": "↔", "⩽": "≤", "⩾": "≥", "∡": "∠", "∗": "*", "∙": "⋅", "⋆": "*", "∖": "\\", "ᔕ": "∽"}
 _SPACES = {" ", "\u00a0", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2009", "\u200a", "\u205f"}
 _SPACES |= {chr(c) for c in range(0x2000, 0x200B)} | {"\u3000"}
 _QUADS = {"\u2001", "\u2003", "\u3000"}
@@ -246,6 +246,8 @@ def _classify(ch, mode):
             return Ch(letter, None, code, ord(letter), "bb")
         if ord(ch) > 127 and ch not in _TEXT_PUNCT_KEEP:
             mapped = _ALIASES.get(ch, ch)
+            if mapped == "∽":
+                return Ch("∽", None, 0x223D, None, "yu")
             if mapped in _EXACT_CHAR8:
                 tf, mt, f8 = _EXACT_CHAR8[mapped]
                 return Ch(mapped, tf, mt, f8)
@@ -259,6 +261,8 @@ def _classify(ch, mode):
         letter = _BB.get(ch, ch)
         code = {"N": 0x2115, "Z": 0x2124, "Q": 0x211A, "R": 0x211D, "C": 0x2102}[letter]
         return Ch(letter, None, code, ord(letter), "bb")
+    if ch == "∽":
+        return Ch("∽", None, 0x223D, None, "yu")
     if ch in _EXACT_CHAR8:
         tf, mt, f8 = _EXACT_CHAR8[ch]
         return Ch(ch, tf, mt, f8)
@@ -587,6 +591,8 @@ def _symbol_box(c, size):
         return pv.space(0.25 * size)
     if c.style == "bb":
         return pv.double_struck(c.ch, size)
+    if c.style == "yu":
+        return pv.yugothic_symbol(c.ch, size)
     if c.tf == TF_MTEXTRA:
         drawn = pv.drawn_symbol(c.ch, size)
         if drawn:
@@ -620,7 +626,9 @@ def layout(row, size, full, level=0):
                 )
                 if not unary:
                     if level == 0:
-                        if node.ch in _REL:
+                        if node.ch == "∽":
+                            gap = 0.06 * size
+                        elif node.ch in _REL:
                             gap = 0.23 * size
                         elif node.ch == "⋅":
                             gap = 0.14 * size
@@ -817,16 +825,13 @@ _PREAMBLE_FONTS_BASE = (
     b"\x11\x05Courier New\x00"          # font def 3
     b"\x11\x04MT Extra\x00"             # font def 4
 )
-_PREAMBLE_FONT_BB = (
-    b"\x13EuclidMath2\x00"              # encoding 6
-    b"\x11\x06Euclid Math Two\x00"      # font def 5
-    b"\x08\x05\x00"                     # FONT_STYLE_DEF 1 -> font 5
-)
-
-
-def _char(c):
+def _char(c, extra_tf=None):
     if c.style == "bb":
-        return struct.pack("<BBBHB", 0x02, 0x04, 0x7F, c.mtcode, c.f8)
+        tf_byte = (extra_tf or {}).get("bb", 0x7F)
+        return struct.pack("<BBBHB", 0x02, 0x04, tf_byte, c.mtcode, c.f8)
+    if c.style == "yu":
+        tf_byte = (extra_tf or {}).get("yu", 0x7F)
+        return struct.pack("<BBBH", 0x02, 0x00, tf_byte, c.mtcode)
     tf = c.tf + 128
     if c.f8 is None:
         return struct.pack("<BBBH", 0x02, 0x00, tf, c.mtcode)
@@ -841,8 +846,8 @@ def _tmpl(selector, variation=0):
     return bytes([0x03, 0x00, selector]) + var + b"\x00"
 
 
-def _line(row, level):
-    return _LINE + _emit(row, level) + _END
+def _line(row, level, extra_tf=None):
+    return _LINE + _emit(row, level, extra_tf) + _END
 
 
 def _fence_char(ch, mtcode):
@@ -870,34 +875,34 @@ _OVER = {
 }
 
 
-def _emit(row, level):
+def _emit(row, level, extra_tf=None):
     """Sinh chuoi record cho mot hang, o co chu level (0 = day du)."""
     out = bytearray()
     cur = _SIZE[min(level, 2)]
     nxt = _SIZE[min(level + 1, 2)]
     for node in row:
         if isinstance(node, Ch):
-            out += _char(node)
+            out += _char(node, extra_tf)
             continue
         kind = node[0]
         if kind == "frac":
-            out += _tmpl(11) + _line(node[1], level) + _line(node[2], level) + _END
+            out += _tmpl(11) + _line(node[1], level, extra_tf) + _line(node[2], level, extra_tf) + _END
         elif kind == "root":
-            out += _tmpl(10, 1 if node[2] else 0) + _line(node[1], level)
-            out += nxt + (_line(node[2], level + 1) if node[2] else _LINE_NULL) + _END + cur
+            out += _tmpl(10, 1 if node[2] else 0) + _line(node[1], level, extra_tf)
+            out += nxt + (_line(node[2], level + 1, extra_tf) if node[2] else _LINE_NULL) + _END + cur
         elif kind == "script":
             sub, sup = node[1], node[2]
             selector = 29 if sub and sup else (28 if sup else 27)
             out += _tmpl(selector) + nxt
-            out += _line(sub, level + 1) if sub else _LINE_NULL
-            out += _line(sup, level + 1) if sup else _LINE_NULL
+            out += _line(sub, level + 1, extra_tf) if sub else _LINE_NULL
+            out += _line(sup, level + 1, extra_tf) if sup else _LINE_NULL
             out += _END + cur
         elif kind == "fence":
             beg, end, body = node[1], node[2], node[3]
             pair = next((k for k in _FENCES if (beg and beg == k[0]) or (not beg and end == k[1])), None)
             if pair and (not beg or not end or (beg, end) == pair):
                 selector, left, right = _FENCES[pair]
-                out += _tmpl(selector, (1 if beg else 0) | (2 if end else 0)) + _line(body, level)
+                out += _tmpl(selector, (1 if beg else 0) | (2 if end else 0)) + _line(body, level, extra_tf)
                 if beg:
                     out += _fence_char(beg, left)
                 if end:
@@ -905,10 +910,10 @@ def _emit(row, level):
                 out += _END
             elif beg + end in ("(]", "[)", "[[", "]]", "]["):
                 code = {"(": 0, ")": 1, "[": 2, "]": 3}
-                out += _tmpl(9, code[beg] | (code[end] << 4)) + _line(body, level)
+                out += _tmpl(9, code[beg] | (code[end] << 4)) + _line(body, level, extra_tf)
                 out += _fence_char(beg, ord(beg)) + _fence_char(end, ord(end)) + _END
             elif not beg and not end:
-                out += _emit(body, level)
+                out += _emit(body, level, extra_tf)
             else:
                 raise ValueError(f"chua ho tro cap ngoac {beg!r} {end!r}")
         elif kind == "matrix":
@@ -921,16 +926,16 @@ def _emit(row, level):
             out += bytes((2 * (len(rows) + 1) + 7) // 8) + bytes((2 * (ncols + 1) + 7) // 8)
             for r in rows:
                 for i in range(ncols):
-                    out += _line(r[i] if i < len(r) else [], level)
+                    out += _line(r[i] if i < len(r) else [], level, extra_tf)
             out += _END
         elif kind == "pile":
             out += bytes([0x04, 0x00, 0x01, 0x01])
             for r in node[1]:
-                out += _line(r, level)
+                out += _line(r, level, extra_tf)
             out += _END
         elif kind == "over":
             selector, variation, mark = _OVER[node[1]]
-            out += _tmpl(selector, variation) + _line(node[2], level)
+            out += _tmpl(selector, variation) + _line(node[2], level, extra_tf)
             if mark:
                 out += _fence_char("", mark)
             out += _END
@@ -940,33 +945,51 @@ def _emit(row, level):
             variation = (0x10 if lower else 0) | (0x20 if upper else 0)
             variation |= 0x01 if op == "∫" else 0x40
             tf, mtcode, f8 = _EXACT_CHAR8[op]
-            out += _tmpl(selector, variation) + _line(body, level) + nxt
-            out += _line(lower, level + 1) if lower else _LINE_NULL
-            out += _line(upper, level + 1) if upper else _LINE_NULL
-            out += _SIZE_SYM + _char(Ch(op, tf, mtcode, f8)) + _END + cur
+            out += _tmpl(selector, variation) + _line(body, level, extra_tf) + nxt
+            out += _line(lower, level + 1, extra_tf) if lower else _LINE_NULL
+            out += _line(upper, level + 1, extra_tf) if upper else _LINE_NULL
+            out += _SIZE_SYM + _char(Ch(op, tf, mtcode, f8), extra_tf) + _END + cur
         elif kind == "lim":
             base, lower, upper = node[1:]
             variation = (1 if lower else 0) | (2 if upper else 0)
-            out += _tmpl(23, variation) + _line(base, level) + nxt
-            out += _line(lower, level + 1) if lower else _LINE_NULL
-            out += _line(upper, level + 1) if upper else _LINE_NULL
+            out += _tmpl(23, variation) + _line(base, level, extra_tf) + nxt
+            out += _line(lower, level + 1, extra_tf) if lower else _LINE_NULL
+            out += _line(upper, level + 1, extra_tf) if upper else _LINE_NULL
             out += _END + cur
     return bytes(out)
 
 
 def encode_mtef(row, font_pt):
     header = bytes([0x05, 0x01, 0x00, 0x06, 0x00]) + b"DSMT6\x00" + b"\x01"
-    preamble = _PREAMBLE_FONTS_BASE + _build_eqn_prefs(font_pt) + _STD_STYLES
-    if _has_bb(row):
-        preamble += _PREAMBLE_FONT_BB
-    return header + preamble + _SIZE[0] + _line(row, 0) + _END
+    preamble = bytearray(_PREAMBLE_FONTS_BASE + _build_eqn_prefs(font_pt) + _STD_STYLES)
+    extra_tf = {}
+    next_enc = 6
+    next_font = 5
+    next_style = 1
+    if _has_style(row, "bb"):
+        preamble += b"\x13EuclidMath2\x00"
+        preamble += bytes([0x11, next_enc]) + b"Euclid Math Two\x00"
+        preamble += bytes([0x08, next_font, 0x00])
+        extra_tf["bb"] = 128 - next_style
+        next_enc += 1
+        next_font += 1
+        next_style += 1
+    if _has_style(row, "yu"):
+        preamble += b"\x13WinAllCodePages\x00"
+        preamble += bytes([0x11, next_enc]) + b"Yu Gothic\x00"
+        preamble += bytes([0x08, next_font, 0x00])
+        extra_tf["yu"] = 128 - next_style
+        next_enc += 1
+        next_font += 1
+        next_style += 1
+    return header + bytes(preamble) + _SIZE[0] + _line(row, 0, extra_tf) + _END
 
 
-def _has_bb(obj):
+def _has_style(obj, style_name):
     if isinstance(obj, Ch):
-        return obj.style == "bb"
+        return obj.style == style_name
     if isinstance(obj, (list, tuple)):
-        return any(_has_bb(x) for x in obj)
+        return any(_has_style(x, style_name) for x in obj)
     return False
 
 

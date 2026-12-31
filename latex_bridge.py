@@ -144,7 +144,7 @@ _LATEX_SYMBOLS: dict[str, tuple[str, str]] = {
     "ge": ("≥", "plain"), "geq": ("≥", "plain"), "geqslant": ("≥", "plain"),
     "ne": ("≠", "plain"), "neq": ("≠", "plain"),
     "approx": ("≈", "plain"), "equiv": ("≡", "plain"), "cong": ("≅", "plain"),
-    "sim": ("∼", "plain"), "simeq": ("≃", "plain"), "backsim": ("∼", "plain"),
+    "sim": ("∽", "plain"), "simeq": ("≃", "plain"), "backsim": ("∽", "plain"),
     "propto": ("∝", "plain"),
     "in": ("∈", "plain"), "notin": ("∉", "plain"), "ni": ("∋", "plain"),
     "subset": ("⊂", "plain"), "subseteq": ("⊆", "plain"),
