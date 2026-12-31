@@ -405,11 +405,12 @@ class _InlineBuilder:
         for node in nodes:
             para.append(node)
 
-    def _convert_math_node(self, math_idx: int, force_inline: bool = True) -> etree._Element:
+    def _convert_math_node(self, math_idx: int, force_inline: bool = True, size_pt: float | None = None) -> etree._Element:
         body, is_disp = self.math_items[math_idx]
         self.stats["latex_before"] += 1
+        eq_pt = size_pt if size_pt is not None else self.base_pt
         try:
-            omath = latex_bridge.latex_to_omml(body)
+            omath = latex_bridge.latex_to_omml(body, font_pt=eq_pt)
             self.stats["omml_added"] += 1
             if is_disp and not force_inline:
                 omp = etree.Element(_m("oMathPara"), nsmap={"m": M_NS, "w": W_NS})
@@ -452,7 +453,7 @@ class _InlineBuilder:
                 if m_tok:
                     flush()
                     idx = int(m_tok.group(1))
-                    out.append(self._convert_math_node(idx, force_inline=True))
+                    out.append(self._convert_math_node(idx, force_inline=True, size_pt=size_pt))
                     i = m_tok.end()
                     continue
 
@@ -844,7 +845,7 @@ class _DocBuilder:
                     space_after=80,
                     left_indent=left_indent,
                 )
-                p.append(self.inline._convert_math_node(idx, force_inline=False))
+                p.append(self.inline._convert_math_node(idx, force_inline=False, size_pt=size_pt or self.base_pt))
                 self.body_el.append(p)
                 return
 

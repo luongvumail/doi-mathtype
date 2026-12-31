@@ -578,6 +578,7 @@ def _make_run(text: str, style: str) -> etree._Element:
     rfonts = etree.SubElement(wrpr, _w("rFonts"))
     rfonts.set(_w("ascii"), "Cambria Math")
     rfonts.set(_w("hAnsi"), "Cambria Math")
+    rfonts.set(_w("cs"), "Cambria Math")
     t = etree.SubElement(r, _m("t"))
     if text and (text[0].isspace() or text[-1].isspace() or "  " in text):
         t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
@@ -1058,7 +1059,81 @@ def _emit_single(node) -> list[etree._Element]:
     return []
 
 
-def mtef_to_omml(mtef_bytes: bytes) -> etree._Element:
+def _apply_omml_font_size(omath: etree._Element, font_pt: float | None) -> None:
+    if not font_pt or font_pt <= 0:
+        return
+    hp = str(int(round(float(font_pt) * 2)))
+    for r in omath.iter(_m("r")):
+        wrpr = r.find(_w("rPr"))
+        if wrpr is None:
+            wrpr = etree.Element(_w("rPr"))
+            mrpr = r.find(_m("rPr"))
+            r.insert(1 if mrpr is not None else 0, wrpr)
+        sz = wrpr.find(_w("sz"))
+        if sz is None:
+            sz = etree.SubElement(wrpr, _w("sz"))
+        sz.set(_w("val"), hp)
+        szcs = wrpr.find(_w("szCs"))
+        if szcs is None:
+            szcs = etree.SubElement(wrpr, _w("szCs"))
+        szcs.set(_w("val"), hp)
+
+
+def _extract_sz_pt(rpr: etree._Element | None) -> float | None:
+    if rpr is None:
+        return None
+    sz = rpr.find(_w("sz"))
+    if sz is None:
+        return None
+    val = sz.get(_w("val"))
+    if not val:
+        return None
+    try:
+        pt = int(val) / 2.0
+        return pt if 6.0 <= pt <= 48.0 else None
+    except ValueError:
+        return None
+
+
+def _detect_doc_default_pt(entries: dict[str, bytes], parser: etree.XMLParser) -> float:
+    raw = entries.get("word/styles.xml")
+    if raw:
+        try:
+            sroot = etree.fromstring(raw, parser=parser)
+            for path in (
+                f".//{{{W_NS}}}docDefaults/{{{W_NS}}}rPrDefault/{{{W_NS}}}rPr",
+                f".//{{{W_NS}}}style[@{{{W_NS}}}styleId='Normal']/{{{W_NS}}}rPr",
+            ):
+                pt = _extract_sz_pt(sroot.find(path))
+                if pt:
+                    return pt
+        except etree.XMLSyntaxError:
+            pass
+    return 12.0
+
+
+def _detect_obj_para_pt(obj_el: etree._Element, default_pt: float) -> float:
+    cur = obj_el.getparent()
+    while cur is not None and cur.tag != _w("p"):
+        if cur.tag == _w("r"):
+            pt = _extract_sz_pt(cur.find(_w("rPr")))
+            if pt:
+                return pt
+        cur = cur.getparent()
+    if cur is not None:
+        ppr = cur.find(_w("pPr"))
+        if ppr is not None:
+            pt = _extract_sz_pt(ppr.find(_w("rPr")))
+            if pt:
+                return pt
+        for r in cur.findall(_w("r")):
+            pt = _extract_sz_pt(r.find(_w("rPr")))
+            if pt:
+                return pt
+    return default_pt
+
+
+def mtef_to_omml(mtef_bytes: bytes, font_pt: float | None = None) -> etree._Element:
     """Chuyen byte MTEF thanh phan tu <m:oMath> chuan Word."""
     parser = MtefParser(mtef_bytes)
     top_nodes = parser.parse()
@@ -1068,6 +1143,7 @@ def mtef_to_omml(mtef_bytes: bytes) -> etree._Element:
             omath.append(el)
     if len(omath) == 0:
         raise ValueError("Cong thuc rong sau khi giai ma MTEF")
+    _apply_omml_font_size(omath, font_pt)
     return omath
 
 
@@ -1162,11 +1238,12 @@ def _replace_with_omath(obj_el: etree._Element, omath: etree._Element) -> None:
         parent.insert(idx, omath)
 
 
-def convert_mathtype_docx(input_path: Path, output_path: Path) -> dict:
+def convert_mathtype_docx(input_path: Path, output_path: Path, font_pt: float | None = None) -> dict:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
     with zipfile.ZipFile(input_path, "r") as zin:
         entries = {info.filename: zin.read(info.filename) for info in zin.infolist()}
 
+    default_pt = _detect_doc_default_pt(entries, parser)
     stats = {"mt_before": 0, "omml_added": 0, "errors": 0, "messages": []}
     referenced_paths: set[str] = set()
     candidate_removed_paths: set[str] = set()
@@ -1232,7 +1309,8 @@ def convert_mathtype_docx(input_path: Path, output_path: Path) -> dict:
                 if not mtef:
                     raise ValueError("Khong doc duoc du lieu cong thuc MathType (MTEF)")
 
-                omath = mtef_to_omml(mtef)
+                eq_pt = float(font_pt) if font_pt else _detect_obj_para_pt(obj, default_pt)
+                omath = mtef_to_omml(mtef, font_pt=eq_pt)
                 _replace_with_omath(obj, omath)
                 stats["omml_added"] += 1
                 changed = True

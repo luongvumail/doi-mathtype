@@ -609,7 +609,8 @@ def _symbol_box(c, size):
 def layout(row, size, full, level=0):
     boxes = []
     prev = None
-    for node in row:
+    n_row = len(row)
+    for idx_n, node in enumerate(row):
         if isinstance(node, Ch):
             box = _symbol_box(node, size)
             if node.tf != TF_TEXT and (node.ch in _REL or node.ch in _BIN):
@@ -630,6 +631,14 @@ def layout(row, size, full, level=0):
                     boxes += [pv.space(gap), box, pv.space(gap)]
                     prev = node
                     continue
+                elif idx_n + 1 < n_row:
+                    # Dau mot ngoi (-7, -8, (-2)^3, -7/5): them khoang tho nhe sau dau de khong sat so/phan so
+                    nxt_node = row[idx_n + 1]
+                    if not (isinstance(nxt_node, Ch) and nxt_node.ch in " )]},;:."):
+                        u_gap = (0.085 if level == 0 else 0.05) * size
+                        boxes += [box, pv.space(u_gap)]
+                        prev = node
+                        continue
 
             if node.tf == TF_FUNCTION and node.ch in ",;" and level == 0:
                 boxes += [box, pv.space(0.22 * size)]

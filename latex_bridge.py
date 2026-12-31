@@ -53,6 +53,7 @@ def _make_run(text: str, style: str = "math") -> etree._Element:
     rfonts = etree.SubElement(wrpr, _w("rFonts"))
     rfonts.set(_w("ascii"), "Cambria Math")
     rfonts.set(_w("hAnsi"), "Cambria Math")
+    rfonts.set(_w("cs"), "Cambria Math")
     t = etree.SubElement(r, _m("t"))
     if text and (text[0].isspace() or text[-1].isspace() or "  " in text):
         t.set(XML_SPACE, "preserve")
@@ -953,7 +954,84 @@ def _merge_adjacent_runs(parent: etree._Element) -> None:
             i += 1
 
 
-def latex_to_omml(latex_str: str) -> etree._Element:
+def apply_omml_font_size(omath: etree._Element, font_pt: float | None) -> None:
+    """Gan tuong minh <w:sz> va <w:szCs> cho moi <m:r> trong <m:oMath> de Word hien thi deu co chu."""
+    if not font_pt or font_pt <= 0:
+        return
+    hp = str(int(round(float(font_pt) * 2)))
+    for r in omath.iter(_m("r")):
+        wrpr = r.find(_w("rPr"))
+        if wrpr is None:
+            wrpr = etree.Element(_w("rPr"))
+            mrpr = r.find(_m("rPr"))
+            r.insert(1 if mrpr is not None else 0, wrpr)
+        rfonts = wrpr.find(_w("rFonts"))
+        if rfonts is None:
+            rfonts = etree.SubElement(wrpr, _w("rFonts"))
+            rfonts.set(_w("ascii"), "Cambria Math")
+            rfonts.set(_w("hAnsi"), "Cambria Math")
+            rfonts.set(_w("cs"), "Cambria Math")
+        sz = wrpr.find(_w("sz"))
+        if sz is None:
+            sz = etree.SubElement(wrpr, _w("sz"))
+        sz.set(_w("val"), hp)
+        szcs = wrpr.find(_w("szCs"))
+        if szcs is None:
+            szcs = etree.SubElement(wrpr, _w("szCs"))
+        szcs.set(_w("val"), hp)
+
+
+def _extract_sz_pt(rpr: etree._Element | None) -> float | None:
+    if rpr is None:
+        return None
+    sz = rpr.find(_w("sz"))
+    if sz is None:
+        return None
+    val = sz.get(_w("val"))
+    if not val:
+        return None
+    try:
+        pt = int(val) / 2.0
+        return pt if 6.0 <= pt <= 48.0 else None
+    except ValueError:
+        return None
+
+
+def _detect_doc_default_pt(entries: dict[str, bytes], parser: etree.XMLParser) -> float:
+    raw = entries.get("word/styles.xml")
+    if raw:
+        try:
+            sroot = etree.fromstring(raw, parser=parser)
+            for path in (
+                f".//{{{W_NS}}}docDefaults/{{{W_NS}}}rPrDefault/{{{W_NS}}}rPr",
+                f".//{{{W_NS}}}style[@{{{W_NS}}}styleId='Normal']/{{{W_NS}}}rPr",
+            ):
+                pt = _extract_sz_pt(sroot.find(path))
+                if pt:
+                    return pt
+        except etree.XMLSyntaxError:
+            pass
+    return 12.0
+
+
+def _detect_para_pt(para: etree._Element | None, run_rpr: etree._Element | None, default_pt: float) -> float:
+    pt = _extract_sz_pt(run_rpr)
+    if pt:
+        return pt
+    if para is not None:
+        ppr = para.find(_w("pPr"))
+        if ppr is not None:
+            pt = _extract_sz_pt(ppr.find(_w("rPr")))
+            if pt:
+                return pt
+        for r in para.findall(_w("r")):
+            pt = _extract_sz_pt(r.find(_w("rPr")))
+            if pt:
+                return pt
+    return default_pt
+
+
+def latex_to_omml(latex_str: str, font_pt: float | None = None) -> etree._Element:
     """Chuyen chuoi cong thuc LaTeX thanh <m:oMath> chuan Word."""
     cleaned = latex_str.strip()
     if not cleaned:
@@ -967,6 +1045,7 @@ def latex_to_omml(latex_str: str) -> etree._Element:
     for n in nodes:
         omath.append(n)
     _merge_adjacent_runs(omath)
+    apply_omml_font_size(omath, font_pt)
     return omath
 
 
@@ -1488,12 +1567,13 @@ def count_latex_in_root(root: etree._Element) -> int:
     return total
 
 
-def convert_latex_docx_to_omml(input_path: Path, output_path: Path) -> dict:
+def convert_latex_docx_to_omml(input_path: Path, output_path: Path, font_pt: float | None = None) -> dict:
     """Quet toan bo ma LaTeX ($...$, $$...$$, \\(...\\), \\[...\\]) trong .docx va doi thanh Word Equation (<m:oMath>)."""
     parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
     with zipfile.ZipFile(input_path, "r") as zin:
         entries = {info.filename: zin.read(info.filename) for info in zin.infolist()}
 
+    default_pt = _detect_doc_default_pt(entries, parser)
     stats = {"latex_before": 0, "omml_added": 0, "errors": 0, "messages": []}
 
     for xml_name in list(entries):
@@ -1566,7 +1646,9 @@ def convert_latex_docx_to_omml(input_path: Path, output_path: Path) -> dict:
                     if st > cursor:
                         new_nodes.extend(_build_text_runs_slice(full_text, char_rpr, cursor, st))
                     try:
-                        omath = latex_to_omml(body)
+                        run_rpr = char_rpr[st] if st < len(char_rpr) else None
+                        eq_pt = float(font_pt) if font_pt else _detect_para_pt(p, run_rpr, default_pt)
+                        omath = latex_to_omml(body, font_pt=eq_pt)
                         if only_single_display:
                             omp = etree.Element(_m("oMathPara"), nsmap={"m": M_NS, "w": W_NS})
                             omp.append(omath)

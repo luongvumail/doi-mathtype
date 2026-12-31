@@ -158,9 +158,10 @@
     <div class="size-row" id="sizeRow">
       <label for="fontPt" id="sizeLabel">Cỡ chữ công thức:</label>
       <select id="fontPt">
+        <option value="auto" id="optAuto">Theo văn bản gốc (mặc định)</option>
         <option value="11">11 pt</option>
-        <option value="12" selected>12 pt (mặc định)</option>
-        <option value="13">13 pt</option>
+        <option value="12" selected>12 pt</option>
+        <option value="13" selected>13 pt (mặc định)</option>
         <option value="14">14 pt</option>
       </select>
     </div>
@@ -226,7 +227,14 @@
       }
 
       targetLabel.textContent = fromLatex ? 'Xuất file Word (.docx) với công thức dạng:' : 'Đổi toàn bộ công thức sang:';
-      sizeRow.style.display = (target === 'mathtype' || fromLatex) ? 'flex' : 'none';
+      const optAuto = document.getElementById('optAuto');
+      const allowAuto = !fromLatex && target === 'omml';
+      optAuto.hidden = !allowAuto;
+      optAuto.disabled = !allowAuto;
+      if (!allowAuto && fontPt.value === 'auto') {
+        fontPt.value = '13';
+      }
+      sizeRow.style.display = (target === 'mathtype' || target === 'omml' || fromLatex) ? 'flex' : 'none';
       sizeLabel.textContent = fromLatex ? 'Cỡ chữ văn bản & công thức:' : 'Cỡ chữ công thức:';
       convertBtn.textContent = fromLatex ? TARGET_META[target].btnTex : TARGET_META[target].btnFile;
 
@@ -257,6 +265,11 @@
     for (const btn of modeBtns) {
       btn.addEventListener('click', () => {
         target = btn.dataset.target;
+        if (!isLatexInput() && target === 'omml') {
+          fontPt.value = 'auto';
+        } else if (fontPt.value === 'auto') {
+          fontPt.value = '13';
+        }
         showStatus('', '');
         syncUI();
       });
@@ -371,7 +384,9 @@
         const converted = Number(res.headers.get('X-Converted') || 0);
         const failed = Number(res.headers.get('X-Failed') || 0);
         const ptVal = res.headers.get('X-Font-Pt') || fontPt.value;
-        const extra = (target === 'mathtype' || fromLatex) ? ` (cỡ ${ptVal} pt)` : '';
+        const extra = (ptVal && ptVal !== 'auto' && (target === 'mathtype' || target === 'omml' || fromLatex))
+          ? ` (cỡ ${ptVal} pt)`
+          : (ptVal === 'auto' && target === 'omml' ? ' (theo cỡ chữ văn bản gốc)' : '');
 
         if (fromLatex && converted === 0) {
           showStatus(`Hoàn tất! Đã xuất file Word${extra} (không phát hiện công thức toán nào).`, 'ok');

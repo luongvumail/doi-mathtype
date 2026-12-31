@@ -10,7 +10,7 @@ import unicodedata
 import font_metrics as FM
 
 UNITS_PER_PT = 32          # do phan giai toa do trong WMF (khop 2304/72 cua MathType)
-AXIS = 0.25                # truc toan hoc chuan MathType 7.4 (96/384 = 0.25 em)
+AXIS = 0.29                # truc toan hoc chuan (khop dau -, +, = va gach phan so tren Windows/macOS)
 
 # Bang do bo sung cho MT Extra (don vi 1/1000 em) de tranh de chu (vd dau ... 0x4C)
 _MTEXTRA = {
@@ -172,18 +172,18 @@ def glyph(face, code, size):
 
 
 _SIM_POLY = (
-    (0.6563, 0.1237), (0.6220, 0.1237), (0.6075, 0.1823), (0.5880, 0.2279), (0.5637, 0.2605), (0.5345, 0.2800),
-    (0.5003, 0.2865), (0.4870, 0.2850), (0.4722, 0.2805), (0.4557, 0.2729), (0.4377, 0.2623), (0.4181, 0.2487),
-    (0.3975, 0.2337), (0.3766, 0.2186), (0.3553, 0.2035), (0.3336, 0.1884), (0.3115, 0.1733), (0.2898, 0.1597),
-    (0.2691, 0.1491), (0.2494, 0.1416), (0.2308, 0.1370), (0.2132, 0.1355), (0.1851, 0.1384), (0.1592, 0.1471),
-    (0.1354, 0.1616), (0.1136, 0.1819), (0.0941, 0.2080), (0.0773, 0.2379), (0.0639, 0.2698), (0.0538, 0.3034),
-    (0.0471, 0.3389), (0.0437, 0.3763), (0.0780, 0.3763), (0.0845, 0.3490), (0.0923, 0.3236), (0.1015, 0.3002),
-    (0.1120, 0.2788), (0.1238, 0.2594), (0.1371, 0.2429), (0.1519, 0.2300), (0.1684, 0.2208), (0.1864, 0.2153),
-    (0.2060, 0.2135), (0.2189, 0.2150), (0.2334, 0.2195), (0.2496, 0.2270), (0.2674, 0.2376), (0.2869, 0.2511),
-    (0.3075, 0.2662), (0.3285, 0.2813), (0.3498, 0.2965), (0.3715, 0.3116), (0.3935, 0.3267), (0.4153, 0.3403),
-    (0.4361, 0.3509), (0.4558, 0.3584), (0.4744, 0.3630), (0.4920, 0.3645), (0.5189, 0.3614), (0.5437, 0.3522),
-    (0.5665, 0.3369), (0.5874, 0.3154), (0.6063, 0.2878), (0.6226, 0.2567), (0.6358, 0.2247), (0.6458, 0.1919),
-    (0.6526, 0.1582), (0.6563, 0.1237),
+    (0.6563, 0.1637), (0.6220, 0.1637), (0.6075, 0.2223), (0.5880, 0.2679), (0.5637, 0.3005), (0.5345, 0.3200),
+    (0.5003, 0.3265), (0.4870, 0.3250), (0.4722, 0.3205), (0.4557, 0.3129), (0.4377, 0.3023), (0.4181, 0.2887),
+    (0.3975, 0.2737), (0.3766, 0.2586), (0.3553, 0.2435), (0.3336, 0.2284), (0.3115, 0.2133), (0.2898, 0.1997),
+    (0.2691, 0.1891), (0.2494, 0.1816), (0.2308, 0.1770), (0.2132, 0.1755), (0.1851, 0.1784), (0.1592, 0.1871),
+    (0.1354, 0.2016), (0.1136, 0.2219), (0.0941, 0.2480), (0.0773, 0.2779), (0.0639, 0.3098), (0.0538, 0.3434),
+    (0.0471, 0.3789), (0.0437, 0.4163), (0.0780, 0.4163), (0.0845, 0.3890), (0.0923, 0.3636), (0.1015, 0.3402),
+    (0.1120, 0.3188), (0.1238, 0.2994), (0.1371, 0.2829), (0.1519, 0.2700), (0.1684, 0.2608), (0.1864, 0.2553),
+    (0.2060, 0.2535), (0.2189, 0.2550), (0.2334, 0.2595), (0.2496, 0.2670), (0.2674, 0.2776), (0.2869, 0.2911),
+    (0.3075, 0.3062), (0.3285, 0.3213), (0.3498, 0.3365), (0.3715, 0.3516), (0.3935, 0.3667), (0.4153, 0.3803),
+    (0.4361, 0.3909), (0.4558, 0.3984), (0.4744, 0.4030), (0.4920, 0.4045), (0.5189, 0.4014), (0.5437, 0.3922),
+    (0.5665, 0.3769), (0.5874, 0.3554), (0.6063, 0.3278), (0.6226, 0.2967), (0.6358, 0.2647), (0.6458, 0.2319),
+    (0.6526, 0.1982), (0.6563, 0.1637),
 )
 
 
@@ -196,7 +196,11 @@ def drawn_symbol(ch, size):
     """Ky hieu khong co trong font Symbol: ve bang vector/da giac lien net sac sao giong MathType."""
     lw = 0.046 * size
     pw = 0.042 * size
-    if ch == "∥":
+    if ch == "−":
+        # Dau tru vector trung khit truc AXIS va cung do day voi gach phan so
+        b = Box(0.55 * size, (AXIS + 0.04) * size, 0.0)
+        b.ops.append(line(0.04 * size, -AXIS * size, 0.51 * size, -AXIS * size, pw))
+    elif ch == "∥":
         b = Box(0.44 * size, 0.70 * size, 0.04 * size)
         for x in (0.14, 0.30):
             b.ops.append(line(x * size, -0.68 * size, x * size, 0.02 * size, pw))
@@ -248,7 +252,7 @@ def drawn_symbol(ch, size):
             b.ops.append(_dot_poly(x * size, -y * size, r))
     elif ch == "∽":
         # Dau dong dang chuan (U+223D: uon xuong ben trai, cheo len giua, uon len ben phai)
-        b = Box(0.70 * size, 0.42 * size, 0.0)
+        b = Box(0.70 * size, 0.46 * size, 0.0)
         b.ops.append(("p", [(x * size, -y * size) for x, y in _SIM_POLY]))
     elif ch == "≢":
         b = glyph("S", 0xBA, size)
@@ -583,27 +587,68 @@ def _delim(ch, top, bot, size):
     return glyph("R", ch, size)
 
 
+def _box_ink_x(box):
+    """Uoc luong bien muc ngang thuc te [ink_l, ink_r] cua hop noi dung de can giua can doi trong |...|."""
+    ink_l, ink_r = None, None
+    for op in box.ops:
+        if op[0] == "t":
+            _, x, _y, face, sz, _raw, adv, _lfw = op
+            if face in ("I", "BI", "SI", "VI"):
+                l = x - 0.025 * sz
+                r = x + adv + 0.015 * sz
+            else:
+                l = x + 0.03 * sz
+                r = x + adv - 0.03 * sz
+        elif op[0] == "l":
+            pts, w_pt = op[1], op[2]
+            hw = max(w_pt, 0.24) / 2.0
+            l = min(p[0] for p in pts) - hw
+            r = max(p[0] for p in pts) + hw
+        else:
+            pts = op[1]
+            l = min(p[0] for p in pts)
+            r = max(p[0] for p in pts)
+        ink_l = l if ink_l is None else min(ink_l, l)
+        ink_r = r if ink_r is None else max(ink_r, r)
+    if ink_l is None:
+        return 0.0, box.w
+    return ink_l, ink_r
+
+
 def fenced(body, beg, end, size):
     axis = -AXIS * size
     tall = body.a > 0.96 * size or body.d > 0.42 * size
 
-    # Dau gia tri tuyet doi | | va chuan || ||: net ke vector MOVETO/LINETO chuan MathType 7.4
+    # Dau gia tri tuyet doi | | va chuan || ||: can giua chinh xac theo bien muc thuc cua noi dung
     if (beg in ("", "|", "‖")) and (end in ("", "|", "‖")) and (beg or end):
         if tall:
             half = max(body.a + axis, body.d - axis) + 0.07 * size
             top, bot = axis - half, axis + half
         else:
-            top = min(-body.a - 0.07 * size, -0.85 * size)
-            bot = max(body.d + 0.07 * size, 0.35 * size)
-        parts = []
+            top = min(-body.a - 0.07 * size, -0.88 * size)
+            bot = max(body.d + 0.07 * size, 0.32 * size)
+        ink_l, ink_r = _box_ink_x(body)
+        ink_w = max(0.0, ink_r - ink_l)
+        pad = 0.14 * size
+        half_pw = 0.021 * size
+        out = Box()
+        x = 0.0
         if beg:
-            parts.append(_delim(beg, top, bot, size))
-            parts.append(space(0.08 * size))
-        parts.append(body)
+            ld = _delim(beg, top, bot, size)
+            out.put(ld, 0.0, 0.0)
+            bar_in_l = (0.10 if beg == "|" else 0.23) * size + half_pw
+            x = bar_in_l + pad
+        body_x = x - ink_l
+        out.put(body, body_x, 0.0)
+        x += ink_w
         if end:
-            parts.append(space(0.08 * size))
-            parts.append(_delim(end, top, bot, size))
-        out = hbox(parts)
+            rd = _delim(end, top, bot, size)
+            bar_in_r = (0.10 if end == "|" else 0.09) * size - half_pw
+            rd_x = x + pad - bar_in_r
+            out.put(rd, rd_x, 0.0)
+            out.w = max(out.w, rd_x + rd.w)
+        else:
+            out.w = max(out.w, body_x + body.w)
         if not tall:
             out.a = max(out.a, 0.96 * size)
             out.d = max(out.d, 0.50 * size)

@@ -54,7 +54,20 @@ def _parse_font_pt(raw: str) -> int:
             return pt
     except (ValueError, TypeError):
         pass
-    return 12
+    return 13
+
+
+def _parse_optional_font_pt(raw: str) -> int | None:
+    s = (raw or "").strip().lower()
+    if s in ("", "auto", "default", "none"):
+        return None
+    try:
+        pt = int(s)
+        if 8 <= pt <= 24:
+            return pt
+    except (ValueError, TypeError):
+        pass
+    return None
 
 
 def _normalize_target(target: str) -> str:
@@ -150,7 +163,7 @@ def _run_latex_text_conversion(latex_text: str, out_path: Path, target: str, fon
     }
 
 
-def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int, tmp_dir: Path) -> dict:
+def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int | None, tmp_dir: Path) -> dict:
     """Chuyen doi linh hoat moi file .docx (chua MathType, Word Equation, LaTeX hoac tron lan) sang 1 dich duy nhat."""
     before = quick_inspect(in_path)
     total_found = before["omml"] + before["mt"] + before["latex"]
@@ -175,7 +188,7 @@ def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int, tm
             st_ltx = latex_bridge.convert_latex_docx_to_omml(cur_path, step1)
             errors += st_ltx["errors"]
             cur_path = step1
-        st_mt = mt_engine.convert_docx(cur_path, out_path, font_pt=font_pt)
+        st_mt = mt_engine.convert_docx(cur_path, out_path, font_pt=font_pt or 13)
         converted = st_mt["mt_added"]
         errors += st_mt["errors"]
 
@@ -187,12 +200,12 @@ def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int, tm
             )
         if before["mt"] > 0:
             step1 = tmp_dir / "step_mt_to_omml.docx"
-            st_mt = mt_to_omml.convert_mathtype_docx(cur_path, step1)
+            st_mt = mt_to_omml.convert_mathtype_docx(cur_path, step1, font_pt=font_pt)
             converted += st_mt["omml_added"]
             errors += st_mt["errors"]
             cur_path = step1
         if before["latex"] > 0:
-            st_ltx = latex_bridge.convert_latex_docx_to_omml(cur_path, out_path)
+            st_ltx = latex_bridge.convert_latex_docx_to_omml(cur_path, out_path, font_pt=font_pt)
             converted += st_ltx["omml_added"]
             errors += st_ltx["errors"]
         else:
@@ -219,7 +232,7 @@ def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int, tm
     return {"before": before, "converted": converted, "errors": errors}
 
 
-def _docx_response(out_path: Path, stem: str, target_norm: str, res: dict, pt: int, tmp_dir: Path, background_tasks: BackgroundTasks):
+def _docx_response(out_path: Path, stem: str, target_norm: str, res: dict, pt: int | None, tmp_dir: Path, background_tasks: BackgroundTasks):
     suffix_map = {
         "mathtype": "_mathtype.docx",
         "omml": "_word_equation.docx",
@@ -237,7 +250,7 @@ def _docx_response(out_path: Path, stem: str, target_norm: str, res: dict, pt: i
             "X-Target": target_norm,
             "X-Converted": str(res["converted"]),
             "X-Failed": str(res["errors"]),
-            "X-Font-Pt": str(pt),
+            "X-Font-Pt": str(pt) if pt else "auto",
             "X-Mt-Added": str(res["converted"] if target_norm == "mathtype" else 0),
             "X-Omml-Added": str(res["converted"] if target_norm == "omml" else 0),
             "X-Latex-Added": str(res["converted"] if target_norm == "latex" else 0),
@@ -249,7 +262,7 @@ def _docx_response(out_path: Path, stem: str, target_norm: str, res: dict, pt: i
 def health_check():
     return {
         "status": "ok",
-        "engine": "mt_engine_v8",
+        "engine": "mt_engine_v9",
         "formats": ["mathtype", "omml", "latex"],
         "input_modes": ["docx", "tex", "latex_paste"],
     }
@@ -257,7 +270,7 @@ def health_check():
 
 @app.get("/api/check-tool")
 def check_tool():
-    return {"found": True, "engine": "mt_engine_v8 (MathType <-> Word Equation <-> LaTeX + Paste .tex)"}
+    return {"found": True, "engine": "mt_engine_v9 (MathType <-> Word Equation <-> LaTeX + Paste .tex)"}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -270,7 +283,7 @@ async def convert_file(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     target: str = Form("mathtype"),
-    font_pt: str = Form("12"),
+    font_pt: str = Form("13"),
 ):
     orig_name = file.filename or "tailieu.docx"
     kind = _validate_upload_filename(orig_name)
@@ -279,7 +292,7 @@ async def convert_file(
     if target_norm not in ("mathtype", "omml", "latex"):
         raise HTTPException(status_code=400, detail="Định dạng đích phải là mathtype, omml hoặc latex.")
 
-    pt = _parse_font_pt(font_pt)
+    pt = _parse_optional_font_pt(font_pt) if (kind == "docx" and target_norm == "omml") else _parse_font_pt(font_pt)
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"conv_{target_norm}_"))
     in_path = tmp_dir / f"{uuid.uuid4().hex}_in.{kind}"
     out_path = tmp_dir / f"{uuid.uuid4().hex}_out.docx"
@@ -329,7 +342,7 @@ async def convert_pasted_latex(
     background_tasks: BackgroundTasks,
     latex_text: str = Form(...),
     target: str = Form("mathtype"),
-    font_pt: str = Form("12"),
+    font_pt: str = Form("13"),
     filename: str = Form("de_toan"),
 ):
     if len(latex_text or "") > MAX_LATEX_CHARS:
