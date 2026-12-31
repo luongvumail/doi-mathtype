@@ -115,18 +115,18 @@
 <body>
   <div class="card">
     <h1>Chuyển đổi công thức Toán</h1>
-    <p class="sub">Tải file <strong>.docx / .tex</strong> hoặc dán trực tiếp code <strong>LaTeX</strong> từ AI để xuất file Word chuẩn <strong>MathType</strong> hoặc <strong>Word Equation</strong>.</p>
+    <p class="sub">Tải file <strong>.docx / .tex / .pdf</strong> hoặc dán trực tiếp code <strong>LaTeX</strong> từ AI để xuất file Word chuẩn <strong>MathType</strong> hoặc <strong>Word Equation</strong>.</p>
 
     <div class="source-tabs" role="tablist">
-      <button type="button" class="tab-btn active" data-source="file" role="tab" aria-selected="true">Tải file (.docx / .tex)</button>
+      <button type="button" class="tab-btn active" data-source="file" role="tab" aria-selected="true">Tải file (.docx / .tex / .pdf)</button>
       <button type="button" class="tab-btn" data-source="paste" role="tab" aria-selected="false">Dán code LaTeX</button>
     </div>
 
     <div class="pane active" id="paneFile">
       <label class="dropzone" id="dropzone">
-        <input type="file" id="fileInput" accept=".docx,.tex" />
-        <div class="drop-title"><strong>Chọn file Word (.docx) hoặc LaTeX (.tex)</strong> hoặc kéo thả vào đây</div>
-        <div class="drop-hint">Tự động nhận diện MathType, Word Equation, LaTeX (tối đa 15 MB)</div>
+        <input type="file" id="fileInput" accept=".docx,.tex,.pdf" />
+        <div class="drop-title"><strong>Chọn file Word (.docx), LaTeX (.tex) hoặc PDF</strong> hoặc kéo thả vào đây</div>
+        <div class="drop-hint">Tự động nhận diện MathType, Word Equation, LaTeX (tối đa 15 MB). PDF được đọc bằng AI (Google Gemini), tối đa 20 trang; hãy dò lại kết quả.</div>
         <div class="file-info" id="fileInfo"></div>
       </label>
     </div>
@@ -205,6 +205,10 @@
       return sourceMode === 'paste' || (selectedFile && selectedFile.name.toLowerCase().endsWith('.tex'));
     }
 
+    function isPdf() {
+      return sourceMode === 'file' && !!selectedFile && selectedFile.name.toLowerCase().endsWith('.pdf');
+    }
+
     function showStatus(msg, type) {
       statusEl.textContent = msg;
       statusEl.className = 'status' + (type ? ' ' + type : '');
@@ -226,9 +230,9 @@
         btn.setAttribute('aria-checked', String(on));
       }
 
-      targetLabel.textContent = fromLatex ? 'Xuất file Word (.docx) với công thức dạng:' : 'Đổi toàn bộ công thức sang:';
+      targetLabel.textContent = fromLatex || isPdf() ? 'Xuất file Word (.docx) với công thức dạng:' : 'Đổi toàn bộ công thức sang:';
       const optAuto = document.getElementById('optAuto');
-      const allowAuto = !fromLatex && target === 'omml';
+      const allowAuto = !fromLatex && !isPdf() && target === 'omml';
       optAuto.hidden = !allowAuto;
       optAuto.disabled = !allowAuto;
       document.getElementById('opt13').textContent = allowAuto ? '13 pt' : '13 pt (mặc định)';
@@ -266,7 +270,7 @@
     for (const btn of modeBtns) {
       btn.addEventListener('click', () => {
         target = btn.dataset.target;
-        if (!isLatexInput() && target === 'omml') {
+        if (!isLatexInput() && !isPdf() && target === 'omml') {
           fontPt.value = 'auto';
         } else if (fontPt.value === 'auto') {
           fontPt.value = '13';
@@ -305,10 +309,10 @@
         syncUI();
         return;
       }
-      if (!low.endsWith('.docx') && !low.endsWith('.tex')) {
+      if (!low.endsWith('.docx') && !low.endsWith('.tex') && !low.endsWith('.pdf')) {
         selectedFile = null;
         fileInfo.textContent = '';
-        showStatus('Chỉ hỗ trợ file Word (.docx) hoặc file LaTeX (.tex).', 'error');
+        showStatus('Chỉ hỗ trợ file Word (.docx), LaTeX (.tex) hoặc PDF.', 'error');
         syncUI();
         return;
       }
@@ -344,7 +348,7 @@
       if (sourceMode === 'paste' && !latexInput.value.trim()) return;
 
       convertBtn.disabled = true;
-      showStatus(fromLatex ? `Đang tạo file Word (${meta.label})...` : `Đang chuyển sang ${meta.label}...`, '');
+      showStatus(isPdf() ? 'AI đang đọc PDF, có thể mất vài phút...' : fromLatex ? `Đang tạo file Word (${meta.label})...` : `Đang chuyển sang ${meta.label}...`, '');
 
       const formData = new FormData();
       let endpoint = '/api/convert';
@@ -354,7 +358,7 @@
         formData.append('file', selectedFile);
         formData.append('target', target);
         formData.append('font_pt', fontPt.value);
-        downloadName = selectedFile.name.replace(/\.(docx|tex)$/i, meta.suffix);
+        downloadName = selectedFile.name.replace(/\.(docx|tex|pdf)$/i, meta.suffix);
       } else {
         endpoint = '/api/convert-latex';
         const stem = (outName.value || 'de_toan').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'de_toan';

@@ -7,12 +7,14 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from lxml import etree
 
 import latex_bridge
 import mt_engine
 import mt_to_omml
+import pdf_to_latex
 import tex_to_docx
 
 app = FastAPI()
@@ -126,7 +128,9 @@ def _validate_upload_filename(filename: str) -> str:
         return "docx"
     if low.endswith(".tex"):
         return "tex"
-    raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file Word (.docx) hoặc file LaTeX (.tex).")
+    if low.endswith(".pdf"):
+        return "pdf"
+    raise HTTPException(status_code=400, detail="Chỉ hỗ trợ file Word (.docx), LaTeX (.tex) hoặc PDF.")
 
 
 def _read_tex_bytes(raw: bytes) -> str:
@@ -161,6 +165,16 @@ def _run_latex_text_conversion(latex_text: str, out_path: Path, target: str, fon
         "converted": st_mt["mt_added"],
         "errors": st_tex["errors"] + st_mt["errors"],
     }
+
+
+def _run_pdf_conversion(data: bytes, out_path: Path, target: str, font_pt: int, tmp_dir: Path) -> dict:
+    latex_text = pdf_to_latex.pdf_to_latex(data)
+    if target != "latex":
+        return _run_latex_text_conversion(latex_text, out_path, target, font_pt, tmp_dir)
+    step = tmp_dir / "step_pdf_omml.docx"
+    st_tex = tex_to_docx.latex_source_to_omml_docx(latex_text, step, font_pt=font_pt)
+    st_ltx = latex_bridge.convert_omml_docx_to_latex(step, out_path)
+    return {"converted": st_ltx["latex_added"], "errors": st_tex["errors"] + st_ltx["errors"]}
 
 
 def _run_conversion(in_path: Path, out_path: Path, target: str, font_pt: int | None, tmp_dir: Path) -> dict:
@@ -300,6 +314,16 @@ async def convert_file(
     try:
         await _save_upload(file, in_path)
 
+        if kind == "pdf":
+            try:
+                res = await run_in_threadpool(
+                    _run_pdf_conversion, in_path.read_bytes(), out_path, target_norm, pt, tmp_dir
+                )
+            except ValueError as ve:
+                cleanup_dir(tmp_dir)
+                return JSONResponse(status_code=422, content={"detail": str(ve)})
+            return _docx_response(out_path, _safe_stem(Path(orig_name).stem), target_norm, res, pt, tmp_dir, background_tasks)
+
         if kind == "tex":
             latex_text = _read_tex_bytes(in_path.read_bytes())
             try:
@@ -382,8 +406,3 @@ async def convert_to_omml_alias(
     file: UploadFile = File(...),
 ):
     return await convert_file(background_tasks=background_tasks, file=file, target="omml", font_pt="12")
-
-
-import compare_tool
-
-compare_tool.register_compare_routes(app)
