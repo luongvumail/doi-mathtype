@@ -209,32 +209,7 @@ def drawn_symbol(ch, size):
         for x in (0.17, 0.33):
             b.ops.append(line(x * size, -0.68 * size, x * size, 0.02 * size, pw))
         b.ops.append(line(0.05 * size, 0.04 * size, 0.45 * size, -0.66 * size, pw))
-    elif ch == "△":
-        # Tam giac deu net deu 3 canh (tinh dinh trong bang giao diem tinh tien vuong goc)
-        pad = 0.04 * size
-        tw, th = 0.68 * size, 0.66 * size
-        o0 = (pad, 0.0)
-        o1 = (pad + tw / 2.0, -th)
-        o2 = (pad + tw, 0.0)
 
-        def _inward(p, q):
-            dx, dy = q[0] - p[0], q[1] - p[1]
-            ln = math.hypot(dx, dy) or 1.0
-            nx, ny = -dy / ln, dx / ln
-            return (p[0] + lw * nx, p[1] + lw * ny), (dx, dy)
-
-        p01, d01 = _inward(o0, o1)
-        p12, d12 = _inward(o1, o2)
-        p20, d20 = _inward(o2, o0)
-        i0 = _intersect(p20, d20, p01, d01)
-        i1 = _intersect(p01, d01, p12, d12)
-        i2 = _intersect(p12, d12, p20, d20)
-        b = Box(tw + 2 * pad, th + 0.02 * size, 0.0)
-        b.ops += [
-            ("p", [o0, o1, i1, i0]),
-            ("p", [o1, o2, i2, i1]),
-            ("p", [o2, o0, i0, i2]),
-        ]
     elif ch == "⋮":
         b = Box(0.30 * size, 0.66 * size, 0)
         r = 0.046 * size
@@ -250,10 +225,7 @@ def drawn_symbol(ch, size):
         r = 0.052 * size
         for x, y in ((0.16, 0.44), (0.52, 0.44), (0.34, 0.12)):
             b.ops.append(_dot_poly(x * size, -y * size, r))
-    elif ch == "∽":
-        # Dau dong dang chuan (U+223D: uon xuong ben trai, cheo len giua, uon len ben phai)
-        b = Box(0.70 * size, 0.46 * size, 0.0)
-        b.ops.append(("p", [(x * size, -y * size) for x, y in _SIM_POLY]))
+
     elif ch == "≢":
         b = glyph("S", 0xBA, size)
         b.ops.append(line(0.12 * size, 0.04 * size, 0.46 * size, -0.56 * size, pw))
@@ -734,15 +706,16 @@ def fenced(body, beg, end, size):
 
 
 def over_mark(body, kind, size):
-    """Gach tren, gach duoi, mu goc, cung, vec-to."""
+    """Gach tren, gach duoi, mu goc, cung, vec-to sac net giong MathType."""
     lw = 0.044 * size
     w = max(body.w, 0.45 * size)
     b = Box(w)
     b.put(body, (w - body.w) / 2, 0)
 
-    # Dong bo cao do cho chu in hoa (A, B, C, D, E...) de dau mu thang hang ngang nhau
+    # Dong bo cao do cho chu in hoa (A, B, C, D, E...) de cac dau mu/cung ngang bang nhau
     base_a = 0.68 * size if (0.60 * size <= body.a <= 0.72 * size) else max(body.a, 0.48 * size)
-    top = -base_a - (0.14 if kind == "hat" else 0.09) * size
+    gap_v = (0.12 if kind in ("hat", "arc") else 0.09) * size
+    top = -base_a - gap_v
     pw = 0.042 * size
 
     if kind == "under":
@@ -755,39 +728,93 @@ def over_mark(body, kind, size):
         b.a = -top + pw
         return b
 
+    is_italic = any(op[0] == "t" and op[3] in ("I", "BI", "SI", "VI") for op in body.ops)
+    slant_dx = (0.065 if w <= 0.90 * size else 0.080) * size if is_italic else 0.0
+
     if kind == "hat":
-        # Dung glyph '^' (0x5E) cua Times New Roman co gian ngang -> khu rang cua ClearType sac net nhu MathType
-        is_italic = any(op[0] == "t" and op[3] in ("I", "BI", "SI", "VI") for op in body.ops)
-        slant_dx = (0.065 if w <= 0.90 * size else 0.045) * size if is_italic else 0.0
-        hat_w = max(0.50 * size, 0.86 * w)
-        font_h = 0.46 * size if w <= 1.0 * size else min(0.56 * size, 0.46 * size + 0.05 * (w - size))
-        lf_w = 0.94 * hat_w
-        hx = (w - hat_w) / 2.0 + slant_dx
-        base_y = top + 0.25 * font_h
-        b.ops.append(("t", hx, base_y, "R", font_h, b"^", hat_w, lf_w))
-        b.a = -top + 0.44 * font_h
-        b.w = max(b.w, hx + hat_w)
+        if w <= 0.92 * size:
+            # 1 ky tu (A, B, C, D): dung glyph '^' (Times New Roman) khu rang cua ClearType sac nhon
+            hat_w = max(0.50 * size, 0.86 * w)
+            font_h = 0.46 * size
+            lf_w = 0.94 * hat_w
+            hx = (w - hat_w) / 2.0 + slant_dx
+            base_y = top + 0.25 * font_h
+            b.ops.append(("t", hx, base_y, "R", font_h, b"^", hat_w, lf_w))
+            b.a = -top + 0.44 * font_h
+            b.w = max(b.w, hx + hat_w)
+            return b
+        # Nhieu ky tu (AOB, AMB, xOy): dau mu chevron vuot nhon 2 dau + khung xuong 1px (khong co chan ngang be)
+        rise_h = min(0.185 * size, 0.145 * size + 0.015 * (w - size))
+        apex_th = 0.060 * size
+        tip_th = 0.012 * size
+        pad_side = 0.03 * w
+        x0 = pad_side + slant_dx * 0.55
+        x1 = w - pad_side + slant_dx * 0.55
+        xm = (x0 + x1) / 2.0
+        y_apex = top - rise_h
+        poly = [
+            (x0, top),
+            (xm, y_apex),
+            (x1, top),
+            (x1, top + tip_th),
+            (xm, y_apex + apex_th),
+            (x0, top + tip_th),
+        ]
+        spine = [
+            (x0 + 0.02 * (x1 - x0), top + tip_th * 0.4),
+            (xm, y_apex + apex_th * 0.45),
+            (x1 - 0.02 * (x1 - x0), top + tip_th * 0.4),
+        ]
+        b.ops.append(("l", spine, 0.0))
+        b.ops.append(("p", poly))
+        b.a = -y_apex + 0.02 * size
+        b.w = max(b.w, x1 + 0.02 * size)
         return b
 
-    rise = 0.20 * size
     if kind == "arc":
-        pts = _curve(24, lambda t: w * (0.02 + 0.96 * t),
-                     lambda t: top - rise * math.sin(math.pi * t) ** 0.62)
-        b.ops += _ribbon(pts, 0.023 * size, taper=0.45)
-    elif kind == "tilde":
-        pts = _curve(24, lambda t: w * (0.06 + 0.88 * t),
+        # Cung tron dang trang khuyet (day vua o dinh vom, vuot thon muot 2 dau) + khung xuong 1px khong bao gio dut net
+        rise_a = min(0.185 * size, 0.145 * size + 0.015 * max(0.0, w - size))
+        crown_th = 0.062 * size
+        pad_side = 0.05 * w
+        x0 = pad_side + slant_dx
+        x1 = w - pad_side + slant_dx
+        n_seg = 28
+        upper, lower, spine = [], [], []
+        for k in range(n_seg + 1):
+            t = k / n_seg
+            x = x0 + (x1 - x0) * t
+            s = math.sin(math.pi * t)
+            y_top = top - rise_a * (s ** 0.85)
+            th = crown_th * (0.18 + 0.82 * (s ** 1.05))
+            upper.append((x, y_top))
+            lower.append((x, y_top + th))
+            if 0.03 <= t <= 0.97:
+                spine.append((x, y_top + th * 0.45))
+        b.ops.append(("l", spine, 0.0))
+        b.ops.append(("p", upper + lower[::-1]))
+        b.a = -(top - rise_a) + 0.02 * size
+        b.w = max(b.w, x1 + 0.02 * size)
+        return b
+
+    rise = 0.18 * size
+    if kind == "tilde":
+        pts = _curve(24, lambda t: w * (0.06 + 0.88 * t) + slant_dx * 0.5,
                      lambda t: top - rise / 2 * (1 + math.sin(2 * math.pi * t)))
-        b.ops += _ribbon(pts, 0.023 * size, taper=0.50)
+        b.ops.append(("l", pts, 0.0))
+        b.ops += _ribbon(pts, 0.026 * size, taper=0.45)
     else:  # vec
         y = top - rise / 2
         ah = 0.16 * size
-        b.ops.append(rect(0.02 * w, y - lw / 2, w - 0.65 * ah, y + lw / 2))
+        x0 = 0.02 * w + slant_dx * 0.5
+        x1 = w + slant_dx * 0.5
+        b.ops.append(line(x0, y, x1 - 0.55 * ah, y, pw))
         b.ops.append(("p", [
-            (w - ah, y - 0.095 * size), (w, y), (w - ah, y + 0.095 * size), (w - 0.68 * ah, y),
+            (x1 - ah, y - 0.095 * size), (x1, y), (x1 - ah, y + 0.095 * size), (x1 - 0.68 * ah, y),
         ]))
+        b.w = max(b.w, x1)
     b.a = -top + rise + lw
     return b
-    
+
 
 def grid(rows, aligns, size):
     """Ma tran / he phuong trinh. rows: list[list[Box]]."""

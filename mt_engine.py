@@ -159,8 +159,8 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int | None]] = {
     "Ψ": (TF_UCGREEK, 0x03A8, 0x59),
     "Ω": (TF_UCGREEK, 0x03A9, 0x57),
     "∥": (TF_SYMBOL, 0x2225, None),
-    "△": (TF_SYMBOL, 0x25B3, None),
-    "∽": (TF_SYMBOL, 0x223D, None),
+    "△": (TF_UCGREEK, 0x0394, 0x44),
+    "∽": (TF_SYMBOL, 0x223C, 0x7E),
     "≅": (TF_SYMBOL, 0x2245, 0x40),
     "∼": (TF_SYMBOL, 0x223C, 0x7E),
     "∝": (TF_SYMBOL, 0x221D, 0xB5),
@@ -665,6 +665,14 @@ def layout(row, size, full, level=0):
             elif (
                 node.ch != " "
                 and isinstance(prev, tuple)
+                and prev[0] == "frac"
+                and node.tf == TF_TEXT
+                and node.ch.isalpha()
+            ):
+                boxes.append(pv.space(0.08 * size))
+            elif (
+                node.ch != " "
+                and isinstance(prev, tuple)
                 and prev[0] == "script"
                 and node.ch not in ")]},;:.!?"
             ):
@@ -691,6 +699,8 @@ def layout(row, size, full, level=0):
                 if prev.tf == TF_FUNCTION and prev.ch.isalpha():
                     if not (node[0] == "fence" and node[1] == "("):
                         boxes.append(pv.space(0.14 * size))
+                elif prev.tf == TF_TEXT and prev.ch.isalpha() and node[0] in ("over", "frac", "root"):
+                    boxes.append(pv.space(0.09 * size))
                 elif prev.tf in (TF_VARIABLE, TF_LCGREEK) and node[0] in ("frac", "root", "fence", "over"):
                     boxes.append(pv.space(0.03 * size))
             boxes.append(_layout_struct(node, size, full, level))
