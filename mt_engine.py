@@ -612,6 +612,17 @@ def _symbol_box(c, size):
     return pv.glyph(face, c.ch, size)
 
 
+# Bu do nghieng phia tren-phai cua chu Times New Roman Italic truoc dau phay (′, ″), don vi em
+_PRIME_ITALIC_GAP = {
+    "f": 0.16, "d": 0.115, "V": 0.115, "Y": 0.11, "W": 0.10, "T": 0.095, "F": 0.09,
+    "C": 0.08, "U": 0.085, "N": 0.08, "M": 0.08, "H": 0.08, "K": 0.08, "l": 0.08,
+    "I": 0.075, "J": 0.075, "X": 0.075, "Z": 0.07, "E": 0.065, "P": 0.065, "S": 0.065,
+    "G": 0.065, "O": 0.06, "Q": 0.06, "t": 0.06, "B": 0.05, "D": 0.055, "R": 0.05,
+    "k": 0.055, "r": 0.055, "y": 0.05, "v": 0.05, "w": 0.05, "i": 0.05, "j": 0.05,
+    "A": 0.015, "L": 0.02,
+}
+
+
 def layout(row, size, full, level=0):
     boxes = []
     prev = None
@@ -659,7 +670,18 @@ def layout(row, size, full, level=0):
                 continue
 
             if node.ch != " " and isinstance(prev, Ch) and prev.ch != " ":
-                if node.tf == TF_FUNCTION and node.ch.isalpha() and prev.tf != TF_FUNCTION:
+                if node.ch in ("′", "″"):
+                    # Bu do nghieng (italic correction) truoc dau phay de khong cham dinh chu nghieng (d', C', f', V'...)
+                    if prev.tf in (TF_VARIABLE, TF_LCGREEK):
+                        ic = _PRIME_ITALIC_GAP.get(prev.ch, 0.045)
+                        if ic > 0:
+                            boxes.append(pv.space(ic * size))
+                    elif prev.tf in (TF_TEXT, TF_FUNCTION, TF_UCGREEK, TF_VECTOR, TF_NUMBER):
+                        boxes.append(pv.space(0.03 * size))
+                elif prev.ch in ("′", "″") and node.tf in (TF_VARIABLE, TF_LCGREEK, TF_UCGREEK, TF_NUMBER, TF_TEXT):
+                    # Khoang tho nhe sau dau phay truoc ky tu tiep theo (vd A'B', B'C', C'A', a'x)
+                    boxes.append(pv.space(0.04 * size))
+                elif node.tf == TF_FUNCTION and node.ch.isalpha() and prev.tf != TF_FUNCTION:
                     boxes.append(pv.space(0.13 * size))
                 elif prev.tf == TF_FUNCTION and prev.ch.isalpha() and node.tf != TF_FUNCTION:
                     if node.ch not in "([":
