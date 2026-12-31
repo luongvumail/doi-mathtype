@@ -868,14 +868,27 @@ class _LatexParser:
                 out.extend(atom_nodes)
                 out.append(_make_run(primes, "plain"))
             elif sub_nodes or sup_nodes:
-                if len(atom_nodes) > 1:
-                    out.extend(atom_nodes[:-1])
-                base = atom_nodes[-1]
-                if primes:
-                    out.append(base)
-                    out.append(self._attach_scripts(_make_run(primes, "plain"), sub_nodes, sup_nodes))
+                is_degree_sup = (
+                    not primes
+                    and not sub_nodes
+                    and sup_nodes is not None
+                    and len(sup_nodes) == 1
+                    and sup_nodes[0].tag == _m("r")
+                    and sup_nodes[0].find(_m("t")) is not None
+                    and sup_nodes[0].find(_m("t")).text == "°"
+                )
+                if is_degree_sup:
+                    out.extend(atom_nodes)
+                    out.append(_make_run("°", "plain"))
                 else:
-                    out.append(self._attach_scripts(base, sub_nodes, sup_nodes))
+                    if len(atom_nodes) > 1:
+                        out.extend(atom_nodes[:-1])
+                    base = atom_nodes[-1]
+                    if primes:
+                        out.append(base)
+                        out.append(self._attach_scripts(_make_run(primes, "plain"), sub_nodes, sup_nodes))
+                    else:
+                        out.append(self._attach_scripts(base, sub_nodes, sup_nodes))
             else:
                 out.extend(atom_nodes)
 
@@ -1326,6 +1339,14 @@ def _looks_like_math_inline(inner: str) -> bool:
         return True
     if re.match(r"^\d[\d.,]*\s+[A-Za-zÀ-ỹ]{2,}", s):
         return False
+    # Danh sach so / toa do / day ti le: $3;4;5$, $1, 2, 3$, $(2; -3)$
+    if re.fullmatch(r"[\d.,;:\s()\[\]+\-−]+", s):
+        return True
+    # Ten diem / doan thang / goc / tam giac hinh hoc: $ABC$, $AB, AC, BC$, $Ax$, $CAx$, $Oxyz$, $A'B'C'$
+    if re.fullmatch(r"[A-Za-z0-9'′]+(?:[,;.]\s*[A-Za-z0-9'′]+)*", s) and len(s) <= 32:
+        tokens = re.split(r"[,;.]\s*", s)
+        if all(len(t) <= 6 for t in tokens):
+            return True
     if len(re.findall(r"[A-Za-zÀ-ỹ]{3,}", s)) >= 3:
         return False
     return bool(_MATH_HINT_RE.search(s) or re.fullmatch(r"[\d.,]+", s))

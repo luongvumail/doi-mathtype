@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chuyển đổi công thức Toán (.docx)</title>
+  <title>Chuyển đổi công thức Toán (.docx / LaTeX)</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
     body {
@@ -11,14 +11,29 @@
       background: #f1f5f9; color: #0f172a; padding: 16px;
     }
     .card {
-      width: 100%; max-width: 500px; background: #fff; border-radius: 18px;
+      width: 100%; max-width: 580px; background: #fff; border-radius: 18px;
       padding: 26px; box-shadow: 0 12px 32px rgba(15, 23, 42, .08);
     }
-    h1 { margin: 0 0 6px; font-size: 1.32rem; text-align: center; }
+    h1 { margin: 0 0 6px; font-size: 1.34rem; text-align: center; }
     p.sub {
-      margin: 0 0 18px; color: #475569; font-size: .91rem;
+      margin: 0 0 18px; color: #475569; font-size: .9rem;
       line-height: 1.45; text-align: center;
     }
+    .source-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      background: #e2e8f0; padding: 4px; border-radius: 12px; margin-bottom: 16px;
+    }
+    .tab-btn {
+      border: 0; background: transparent; color: #475569; padding: 9px 10px;
+      border-radius: 9px; font-size: .9rem; font-weight: 600; cursor: pointer;
+      transition: .15s; width: 100%;
+    }
+    .tab-btn.active {
+      background: #fff; color: #0f172a;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
+    }
+    .pane { display: none; }
+    .pane.active { display: block; }
     .dropzone {
       display: block; border: 2px dashed #cbd5e1; border-radius: 14px; padding: 28px 16px;
       text-align: center; cursor: pointer; transition: .2s; background: #f8fafc;
@@ -28,11 +43,43 @@
     .drop-title { font-size: .96rem; color: #0f172a; }
     .drop-hint { font-size: .82rem; color: #64748b; margin-top: 6px; }
     .file-info { margin-top: 12px; font-size: .89rem; color: #1d4ed8; font-weight: 600; word-break: break-word; }
+
+    textarea.latex-box {
+      width: 100%; min-height: 210px; max-height: 440px; resize: vertical;
+      border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 12px 13px;
+      background: #f8fafc; color: #0f172a; font-size: .86rem; line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      transition: .15s;
+    }
+    textarea.latex-box:focus {
+      outline: none; border-color: #2563eb; background: #fff;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, .12);
+    }
+    .latex-meta {
+      margin-top: 7px; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; font-size: .81rem; color: #64748b;
+    }
+    .link-btn {
+      border: 0; background: none; color: #64748b; font-size: .81rem;
+      cursor: pointer; padding: 2px 4px; text-decoration: underline;
+    }
+    .link-btn:hover { color: #b91c1c; }
+    .name-row {
+      margin-top: 10px; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; font-size: .88rem; color: #334155;
+    }
+    .name-row input {
+      flex: 1; max-width: 260px; padding: 6px 10px; border: 1px solid #cbd5e1;
+      border-radius: 8px; font-size: .88rem; color: #0f172a;
+    }
+    .name-row input:focus { outline: none; border-color: #2563eb; }
+
     .label { margin: 16px 0 8px; font-size: .9rem; font-weight: 600; color: #334155; }
     .modes {
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
       background: #f1f5f9; padding: 5px; border-radius: 12px;
     }
+    .modes.two-col { grid-template-columns: repeat(2, 1fr); }
     .mode-btn {
       border: 0; background: transparent; color: #475569; padding: 10px 6px;
       border-radius: 9px; font-size: .88rem; font-weight: 600; cursor: pointer;
@@ -68,24 +115,48 @@
 <body>
   <div class="card">
     <h1>Chuyển đổi công thức Toán</h1>
-    <p class="sub">Tự động nhận diện công thức trong file <strong>.docx</strong> (MathType, Word Equation, LaTeX) và đổi sang định dạng bạn chọn.</p>
+    <p class="sub">Tải file <strong>.docx / .tex</strong> hoặc dán trực tiếp code <strong>LaTeX</strong> từ AI để xuất file Word chuẩn <strong>MathType</strong> hoặc <strong>Word Equation</strong>.</p>
 
-    <label class="dropzone" id="dropzone">
-      <input type="file" id="fileInput" accept=".docx" />
-      <div class="drop-title"><strong>Chọn file Word (.docx)</strong> hoặc kéo thả vào đây</div>
-      <div class="drop-hint">Chỉ hỗ trợ định dạng .docx (tối đa 15 MB)</div>
-      <div class="file-info" id="fileInfo"></div>
-    </label>
+    <div class="source-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-source="file" role="tab" aria-selected="true">Tải file (.docx / .tex)</button>
+      <button type="button" class="tab-btn" data-source="paste" role="tab" aria-selected="false">Dán code LaTeX</button>
+    </div>
 
-    <div class="label">Đổi toàn bộ công thức sang:</div>
-    <div class="modes" role="radiogroup" aria-label="Định dạng đích">
+    <div class="pane active" id="paneFile">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept=".docx,.tex" />
+        <div class="drop-title"><strong>Chọn file Word (.docx) hoặc LaTeX (.tex)</strong> hoặc kéo thả vào đây</div>
+        <div class="drop-hint">Tự động nhận diện MathType, Word Equation, LaTeX (tối đa 15 MB)</div>
+        <div class="file-info" id="fileInfo"></div>
+      </label>
+    </div>
+
+    <div class="pane" id="panePaste">
+      <textarea
+        id="latexInput"
+        class="latex-box"
+        spellcheck="false"
+        placeholder="Dán toàn bộ code LaTeX AI trả về vào đây...&#10;Hỗ trợ cả full file (\documentclass ... \begin{document} ... \end{document}) lẫn văn bản thường có $...$, \[...\]."
+      ></textarea>
+      <div class="latex-meta">
+        <span id="latexCount">0 ký tự</span>
+        <button type="button" class="link-btn" id="clearLatexBtn">Xóa nội dung</button>
+      </div>
+      <div class="name-row">
+        <label for="outName">Tên file tải về:</label>
+        <input type="text" id="outName" value="de_toan" placeholder="de_toan" />
+      </div>
+    </div>
+
+    <div class="label" id="targetLabel">Đổi toàn bộ công thức sang:</div>
+    <div class="modes" id="modesGroup" role="radiogroup" aria-label="Định dạng đích">
       <button type="button" class="mode-btn active" data-target="mathtype" aria-checked="true">MathType</button>
       <button type="button" class="mode-btn" data-target="omml" aria-checked="false">Word Equation</button>
-      <button type="button" class="mode-btn" data-target="latex" aria-checked="false">LaTeX ($...$)</button>
+      <button type="button" class="mode-btn" id="latexTargetBtn" data-target="latex" aria-checked="false">LaTeX ($...$)</button>
     </div>
 
     <div class="size-row" id="sizeRow">
-      <label for="fontPt">Cỡ chữ công thức:</label>
+      <label for="fontPt" id="sizeLabel">Cỡ chữ công thức:</label>
       <select id="fontPt">
         <option value="11">11 pt</option>
         <option value="12" selected>12 pt (mặc định)</option>
@@ -99,44 +170,115 @@
   </div>
 
   <script>
+    const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+    const paneFile = document.getElementById('paneFile');
+    const panePaste = document.getElementById('panePaste');
     const dropzone = document.getElementById('dropzone');
     const fileInput = document.getElementById('fileInput');
     const fileInfo = document.getElementById('fileInfo');
+    const latexInput = document.getElementById('latexInput');
+    const latexCount = document.getElementById('latexCount');
+    const clearLatexBtn = document.getElementById('clearLatexBtn');
+    const outName = document.getElementById('outName');
+    const modesGroup = document.getElementById('modesGroup');
     const modeBtns = Array.from(document.querySelectorAll('.mode-btn'));
+    const latexTargetBtn = document.getElementById('latexTargetBtn');
+    const targetLabel = document.getElementById('targetLabel');
     const sizeRow = document.getElementById('sizeRow');
+    const sizeLabel = document.getElementById('sizeLabel');
     const fontPt = document.getElementById('fontPt');
     const convertBtn = document.getElementById('convertBtn');
     const statusEl = document.getElementById('status');
 
     const TARGET_META = {
-      mathtype: { label: 'MathType', btn: 'Chuyển sang MathType', suffix: '_mathtype.docx' },
-      omml:     { label: 'Word Equation', btn: 'Chuyển sang Word Equation', suffix: '_word_equation.docx' },
-      latex:    { label: 'LaTeX', btn: 'Chuyển sang LaTeX', suffix: '_latex.docx' },
+      mathtype: { label: 'MathType', btnFile: 'Chuyển sang MathType', btnTex: 'Xuất file Word (MathType)', suffix: '_mathtype.docx' },
+      omml:     { label: 'Word Equation', btnFile: 'Chuyển sang Word Equation', btnTex: 'Xuất file Word (Word Equation)', suffix: '_word_equation.docx' },
+      latex:    { label: 'LaTeX', btnFile: 'Chuyển sang LaTeX', btnTex: 'Chuyển sang LaTeX', suffix: '_latex.docx' },
     };
 
+    let sourceMode = 'file'; // 'file' | 'paste'
     let target = 'mathtype';
     let selectedFile = null;
+
+    function isLatexInput() {
+      return sourceMode === 'paste' || (selectedFile && selectedFile.name.toLowerCase().endsWith('.tex'));
+    }
 
     function showStatus(msg, type) {
       statusEl.textContent = msg;
       statusEl.className = 'status' + (type ? ' ' + type : '');
     }
 
-    function setTarget(next) {
-      target = next;
+    function syncUI() {
+      const fromLatex = isLatexInput();
+
+      // An nut dich LaTeX khi dau vao da la LaTeX (.tex hoac dan code)
+      latexTargetBtn.style.display = fromLatex ? 'none' : '';
+      modesGroup.classList.toggle('two-col', fromLatex);
+      if (fromLatex && target === 'latex') {
+        target = 'mathtype';
+      }
+
       for (const btn of modeBtns) {
         const on = btn.dataset.target === target;
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-checked', String(on));
       }
-      sizeRow.style.display = target === 'mathtype' ? 'flex' : 'none';
-      convertBtn.textContent = TARGET_META[target].btn;
-      showStatus('', '');
+
+      targetLabel.textContent = fromLatex ? 'Xuất file Word (.docx) với công thức dạng:' : 'Đổi toàn bộ công thức sang:';
+      sizeRow.style.display = (target === 'mathtype' || fromLatex) ? 'flex' : 'none';
+      sizeLabel.textContent = fromLatex ? 'Cỡ chữ văn bản & công thức:' : 'Cỡ chữ công thức:';
+      convertBtn.textContent = fromLatex ? TARGET_META[target].btnTex : TARGET_META[target].btnFile;
+
+      if (sourceMode === 'file') {
+        convertBtn.disabled = !selectedFile;
+      } else {
+        convertBtn.disabled = latexInput.value.trim().length === 0;
+      }
     }
 
-    for (const btn of modeBtns) {
-      btn.addEventListener('click', () => setTarget(btn.dataset.target));
+    function setSourceMode(next) {
+      sourceMode = next;
+      for (const b of tabBtns) {
+        const on = b.dataset.source === sourceMode;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      }
+      paneFile.classList.toggle('active', sourceMode === 'file');
+      panePaste.classList.toggle('active', sourceMode === 'paste');
+      showStatus('', '');
+      syncUI();
+      if (sourceMode === 'paste') latexInput.focus();
     }
+
+    for (const b of tabBtns) {
+      b.addEventListener('click', () => setSourceMode(b.dataset.source));
+    }
+    for (const btn of modeBtns) {
+      btn.addEventListener('click', () => {
+        target = btn.dataset.target;
+        showStatus('', '');
+        syncUI();
+      });
+    }
+
+    function updateLatexCounter() {
+      const len = latexInput.value.length;
+      latexCount.textContent = `${len.toLocaleString('vi-VN')} ký tự`;
+      syncUI();
+    }
+
+    latexInput.addEventListener('input', () => {
+      showStatus('', '');
+      updateLatexCounter();
+    });
+
+    clearLatexBtn.addEventListener('click', () => {
+      latexInput.value = '';
+      showStatus('', '');
+      updateLatexCounter();
+      latexInput.focus();
+    });
 
     function setFile(file) {
       showStatus('', '');
@@ -145,27 +287,30 @@
       if (low.endsWith('.doc')) {
         selectedFile = null;
         fileInfo.textContent = '';
-        convertBtn.disabled = true;
-        showStatus('Chỉ hỗ trợ file Word đuôi .docx. Hãy mở file bằng Word → Lưu lại dưới dạng .docx rồi tải lên nhé.', 'error');
+        showStatus('Chỉ hỗ trợ file Word .docx hoặc .tex. Hãy mở file .doc bằng Word → Lưu dạng .docx rồi tải lên nhé.', 'error');
+        syncUI();
         return;
       }
-      if (!low.endsWith('.docx')) {
+      if (!low.endsWith('.docx') && !low.endsWith('.tex')) {
         selectedFile = null;
         fileInfo.textContent = '';
-        convertBtn.disabled = true;
-        showStatus('Chỉ hỗ trợ file Word đuôi .docx.', 'error');
+        showStatus('Chỉ hỗ trợ file Word (.docx) hoặc file LaTeX (.tex).', 'error');
+        syncUI();
         return;
       }
       if (file.size > 15 * 1024 * 1024) {
         selectedFile = null;
         fileInfo.textContent = '';
-        convertBtn.disabled = true;
         showStatus('File lớn hơn 15 MB. Vui lòng tách nhỏ file rồi thử lại.', 'error');
+        syncUI();
         return;
       }
       selectedFile = file;
-      fileInfo.textContent = `Đã chọn: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
-      convertBtn.disabled = false;
+      const sizeTxt = file.size < 1024 * 1024
+        ? `${(file.size / 1024).toFixed(1)} KB`
+        : `${(file.size / 1024 / 1024).toFixed(2)} MB`;
+      fileInfo.textContent = `Đã chọn: ${file.name} (${sizeTxt})`;
+      syncUI();
     }
 
     fileInput.addEventListener('change', (e) => setFile(e.target.files[0]));
@@ -178,20 +323,36 @@
     });
 
     convertBtn.addEventListener('click', async () => {
-      if (!selectedFile) return;
       const meta = TARGET_META[target];
+      const fromLatex = isLatexInput();
+
+      if (sourceMode === 'file' && !selectedFile) return;
+      if (sourceMode === 'paste' && !latexInput.value.trim()) return;
+
       convertBtn.disabled = true;
-      showStatus(`Đang chuyển sang ${meta.label}...`, '');
+      showStatus(fromLatex ? `Đang tạo file Word (${meta.label})...` : `Đang chuyển sang ${meta.label}...`, '');
 
       const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('target', target);
-      if (target === 'mathtype') {
+      let endpoint = '/api/convert';
+      let downloadName = 'converted' + meta.suffix;
+
+      if (sourceMode === 'file') {
+        formData.append('file', selectedFile);
+        formData.append('target', target);
         formData.append('font_pt', fontPt.value);
+        downloadName = selectedFile.name.replace(/\.(docx|tex)$/i, meta.suffix);
+      } else {
+        endpoint = '/api/convert-latex';
+        const stem = (outName.value || 'de_toan').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'de_toan';
+        formData.append('latex_text', latexInput.value);
+        formData.append('target', target);
+        formData.append('font_pt', fontPt.value);
+        formData.append('filename', stem);
+        downloadName = stem + meta.suffix;
       }
 
       try {
-        const res = await fetch('/api/convert', { method: 'POST', body: formData });
+        const res = await fetch(endpoint, { method: 'POST', body: formData });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Chuyển đổi chưa thành công.' }));
           throw new Error(err.detail || 'Có lỗi xảy ra trên máy chủ.');
@@ -201,26 +362,34 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = selectedFile.name.replace(/\.docx$/i, meta.suffix);
+        a.download = downloadName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
 
-        const converted = res.headers.get('X-Converted') || '0';
+        const converted = Number(res.headers.get('X-Converted') || 0);
         const failed = Number(res.headers.get('X-Failed') || 0);
-        const extra = target === 'mathtype' ? ` (cỡ ${res.headers.get('X-Font-Pt') || fontPt.value} pt)` : '';
-        showStatus(
-          `Hoàn tất! Đã chuyển đổi ${converted} công thức sang ${meta.label}${extra}.` +
-          (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
-          'ok'
-        );
+        const ptVal = res.headers.get('X-Font-Pt') || fontPt.value;
+        const extra = (target === 'mathtype' || fromLatex) ? ` (cỡ ${ptVal} pt)` : '';
+
+        if (fromLatex && converted === 0) {
+          showStatus(`Hoàn tất! Đã xuất file Word${extra} (không phát hiện công thức toán nào).`, 'ok');
+        } else {
+          showStatus(
+            `Hoàn tất! Đã chuyển đổi ${converted} công thức sang ${meta.label}${extra}.` +
+            (failed ? `\nGiữ nguyên ${failed} công thức chưa hỗ trợ.` : ''),
+            'ok'
+          );
+        }
       } catch (err) {
         showStatus(err.message, 'error');
       } finally {
-        convertBtn.disabled = false;
+        syncUI();
       }
     });
+
+    syncUI();
   </script>
 </body>
 </html>
