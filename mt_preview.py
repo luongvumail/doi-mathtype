@@ -16,6 +16,9 @@ AXIS = 0.25                # truc toan hoc chuan MathType 7.4 (96/384 = 0.25 em)
 _MTEXTRA = {
     0x4C: (1000, 350, 0),   # ⋯ (ba cham giua dong)
     0x4D: (300, 660, 0),    # ⋮ (ba cham doc)
+    0x4E: (1000, 660, 0),   # ⋱ (ba cham cheo)
+    0x68: (500, 690, 0),    # ℏ
+    0x6C: (417, 690, 0),    # ℓ
     0x6D: (549, 645, 0),    # ∓ (tru cong)
 }
 
@@ -168,19 +171,61 @@ def glyph(face, code, size):
     return Box(w, max(asc, 0) * k, max(desc, 0) * k, [("t", 0.0, 0.0, face, size, raw, w, 0.0)])
 
 
+_SIM_POLY = (
+    (0.6563, 0.1237), (0.6220, 0.1237), (0.6075, 0.1823), (0.5880, 0.2279), (0.5637, 0.2605), (0.5345, 0.2800),
+    (0.5003, 0.2865), (0.4870, 0.2850), (0.4722, 0.2805), (0.4557, 0.2729), (0.4377, 0.2623), (0.4181, 0.2487),
+    (0.3975, 0.2337), (0.3766, 0.2186), (0.3553, 0.2035), (0.3336, 0.1884), (0.3115, 0.1733), (0.2898, 0.1597),
+    (0.2691, 0.1491), (0.2494, 0.1416), (0.2308, 0.1370), (0.2132, 0.1355), (0.1851, 0.1384), (0.1592, 0.1471),
+    (0.1354, 0.1616), (0.1136, 0.1819), (0.0941, 0.2080), (0.0773, 0.2379), (0.0639, 0.2698), (0.0538, 0.3034),
+    (0.0471, 0.3389), (0.0437, 0.3763), (0.0780, 0.3763), (0.0845, 0.3490), (0.0923, 0.3236), (0.1015, 0.3002),
+    (0.1120, 0.2788), (0.1238, 0.2594), (0.1371, 0.2429), (0.1519, 0.2300), (0.1684, 0.2208), (0.1864, 0.2153),
+    (0.2060, 0.2135), (0.2189, 0.2150), (0.2334, 0.2195), (0.2496, 0.2270), (0.2674, 0.2376), (0.2869, 0.2511),
+    (0.3075, 0.2662), (0.3285, 0.2813), (0.3498, 0.2965), (0.3715, 0.3116), (0.3935, 0.3267), (0.4153, 0.3403),
+    (0.4361, 0.3509), (0.4558, 0.3584), (0.4744, 0.3630), (0.4920, 0.3645), (0.5189, 0.3614), (0.5437, 0.3522),
+    (0.5665, 0.3369), (0.5874, 0.3154), (0.6063, 0.2878), (0.6226, 0.2567), (0.6358, 0.2247), (0.6458, 0.1919),
+    (0.6526, 0.1582), (0.6563, 0.1237),
+)
+
+
+def _dot_poly(cx, cy, r):
+    return ("p", [(cx + r * math.cos(2 * math.pi * k / 8),
+                   cy + r * math.sin(2 * math.pi * k / 8)) for k in range(8)])
+
+
 def drawn_symbol(ch, size):
-    """Ky hieu khong co trong font Symbol: ve bang da giac lien net sac sao."""
-    lw = 0.044 * size
+    """Ky hieu khong co trong font Symbol: ve bang vector/da giac lien net sac sao giong MathType."""
+    lw = 0.046 * size
+    pw = 0.042 * size
     if ch == "∥":
         b = Box(0.44 * size, 0.70 * size, 0.04 * size)
-        pw = 0.042 * size
         for x in (0.14, 0.30):
             b.ops.append(line(x * size, -0.68 * size, x * size, 0.02 * size, pw))
+    elif ch == "∦":
+        b = Box(0.50 * size, 0.70 * size, 0.06 * size)
+        for x in (0.17, 0.33):
+            b.ops.append(line(x * size, -0.68 * size, x * size, 0.02 * size, pw))
+        b.ops.append(line(0.05 * size, 0.04 * size, 0.45 * size, -0.66 * size, pw))
     elif ch == "△":
-        b = Box(0.76 * size, 0.68 * size, 0)
-        # 3 canh hinh thang khop goc nhon tuyet doi, khong loi dau
-        o0, o1, o2 = (0.05 * size, 0.0), (0.38 * size, -0.66 * size), (0.71 * size, 0.0)
-        i0, i1, i2 = (0.13 * size, -lw), (0.38 * size, -0.66 * size + 2.1 * lw), (0.63 * size, -lw)
+        # Tam giac deu net deu 3 canh (tinh dinh trong bang giao diem tinh tien vuong goc)
+        pad = 0.04 * size
+        tw, th = 0.68 * size, 0.66 * size
+        o0 = (pad, 0.0)
+        o1 = (pad + tw / 2.0, -th)
+        o2 = (pad + tw, 0.0)
+
+        def _inward(p, q):
+            dx, dy = q[0] - p[0], q[1] - p[1]
+            ln = math.hypot(dx, dy) or 1.0
+            nx, ny = -dy / ln, dx / ln
+            return (p[0] + lw * nx, p[1] + lw * ny), (dx, dy)
+
+        p01, d01 = _inward(o0, o1)
+        p12, d12 = _inward(o1, o2)
+        p20, d20 = _inward(o2, o0)
+        i0 = _intersect(p20, d20, p01, d01)
+        i1 = _intersect(p01, d01, p12, d12)
+        i2 = _intersect(p12, d12, p20, d20)
+        b = Box(tw + 2 * pad, th + 0.02 * size, 0.0)
         b.ops += [
             ("p", [o0, o1, i1, i0]),
             ("p", [o1, o2, i2, i1]),
@@ -190,14 +235,33 @@ def drawn_symbol(ch, size):
         b = Box(0.30 * size, 0.66 * size, 0)
         r = 0.046 * size
         for y in (0.08, 0.33, 0.58):
-            pts = [(0.15 * size + r * math.cos(2 * math.pi * k / 8),
-                    -y * size + r * math.sin(2 * math.pi * k / 8)) for k in range(8)]
-            b.ops.append(("p", pts))
+            b.ops.append(_dot_poly(0.15 * size, -y * size, r))
+    elif ch == "⋱":
+        b = Box(0.84 * size, 0.66 * size, 0)
+        r = 0.046 * size
+        for x, y in ((0.16, 0.58), (0.42, 0.33), (0.68, 0.08)):
+            b.ops.append(_dot_poly(x * size, -y * size, r))
+    elif ch == "∵":
+        b = Box(0.68 * size, 0.56 * size, 0)
+        r = 0.052 * size
+        for x, y in ((0.16, 0.44), (0.52, 0.44), (0.34, 0.12)):
+            b.ops.append(_dot_poly(x * size, -y * size, r))
     elif ch == "∽":
-        b = Box(0.66 * size, 0.45 * size, 0)
-        pts = [((0.06 + 0.54 * k / 24) * size, -(AXIS + 0.085 * math.sin(2 * math.pi * k / 24)) * size)
-               for k in range(25)]
-        b.ops += _ribbon(pts, 0.025 * size, taper=0.35)
+        # Dau dong dang chuan (U+223D: uon xuong ben trai, cheo len giua, uon len ben phai)
+        b = Box(0.70 * size, 0.42 * size, 0.0)
+        b.ops.append(("p", [(x * size, -y * size) for x, y in _SIM_POLY]))
+    elif ch == "≢":
+        b = glyph("S", 0xBA, size)
+        b.ops.append(line(0.12 * size, 0.04 * size, 0.46 * size, -0.56 * size, pw))
+    elif ch == "∄":
+        b = glyph("S", 0x24, size)
+        b.ops.append(line(0.10 * size, 0.06 * size, 0.46 * size, -0.70 * size, pw))
+    elif ch == "‖":
+        b = Box(0.32 * size, 0.72 * size, 0.18 * size)
+        for x in (0.09, 0.23):
+            b.ops.append(line(x * size, -0.70 * size, x * size, 0.16 * size, pw))
+    elif ch in "⌊⌋⌈⌉":
+        return _delim(ch, -0.72 * size, 0.18 * size, size)
     else:
         return None
     return b

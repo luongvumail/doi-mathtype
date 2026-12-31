@@ -180,6 +180,18 @@ _EXACT_CHAR8: dict[str, tuple[int, int, int | None]] = {
     "•": (TF_SYMBOL, 0x2022, 0xB7),
     "≃": (TF_SYMBOL, 0x2245, 0x40),
     "↦": (TF_SYMBOL, 0x2192, 0xAE),
+    "⋱": (TF_MTEXTRA, 0x22F1, 0x4E),
+    "∦": (TF_SYMBOL, 0x2226, None),
+    "∵": (TF_SYMBOL, 0x2235, None),
+    "∄": (TF_SYMBOL, 0x2204, None),
+    "≢": (TF_SYMBOL, 0x2262, None),
+    "ℓ": (TF_MTEXTRA, 0x2113, 0x6C),
+    "ℏ": (TF_MTEXTRA, 0x210F, 0x68),
+    "‖": (TF_SYMBOL, 0x2016, None),
+    "⌊": (TF_SYMBOL, 0x230A, None),
+    "⌋": (TF_SYMBOL, 0x230B, None),
+    "⌈": (TF_SYMBOL, 0x2308, None),
+    "⌉": (TF_SYMBOL, 0x2309, None),
 }
 
 _BB = {"ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℝ": "R", "ℂ": "C"}
@@ -188,7 +200,7 @@ _KNOWN_FUNCS = (
     "log", "ln", "lg", "lim", "max", "min", "exp", "det", "mod",
 )
 _VN_TEXT_WORDS = {"BCNN", "UCLN"}
-_ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅"}
+_ALIASES = {"∘": "°", "˚": "°", "’": "′", "'": "′", "∆": "Δ", "–": "−", "-": "−", "—": "−", "·": "⋅", "⟹": "⇒", "⟸": "⇐", "⟺": "⇔", "⟶": "→", "⟵": "←", "⟷": "↔", "⩽": "≤", "⩾": "≥", "∡": "∠", "∗": "*", "∙": "⋅", "⋆": "*", "∖": "\\"}
 _SPACES = {" ", "\u00a0", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2009", "\u200a", "\u205f"}
 _SPACES |= {chr(c) for c in range(0x2000, 0x200B)} | {"\u3000"}
 _QUADS = {"\u2001", "\u2003", "\u3000"}
@@ -196,7 +208,7 @@ _EN_SPACES = {"\u2000", "\u2002"}
 _INVISIBLE = {"\u200b", "\u2061", "\u2062", "\u2063", "\u2064", "&"}
 
 _BIN = set("+−±∓×÷⋅∩∪")
-_REL = set("=≠<>≤≥≈≡≅∼∽∝⇒⇐⇔→←↔∈∉⊂⊆⊃⊇⊄⊥∥")
+_REL = set("=≠<>≤≥≈≡≢≅≃∼∽∝⇒⇐⇔→←↔↦∈∉∋⊂⊆⊃⊇⊄⊥∥∦")
 
 
 class Ch:
@@ -220,11 +232,25 @@ def _has_vn_diacritic(word: str) -> bool:
     return any(ord(c) > 127 and c.isalpha() and not _is_greek(c) and c not in _BB for c in word)
 
 
+_TEXT_PUNCT_KEEP = {"–", "—", "’", "‘", "“", "”"}
+
+
 def _classify(ch, mode):
     """mode: 'math' (nghieng), 'plain', 'bold', 'text', 'func', 'bb'."""
     if mode == "text":
         if ch in _SPACES:
             return _make_space("space_text")
+        if ch in _BB:
+            letter = _BB[ch]
+            code = {"N": 0x2115, "Z": 0x2124, "Q": 0x211A, "R": 0x211D, "C": 0x2102}[letter]
+            return Ch(letter, None, code, ord(letter), "bb")
+        if ord(ch) > 127 and ch not in _TEXT_PUNCT_KEEP:
+            mapped = _ALIASES.get(ch, ch)
+            if mapped in _EXACT_CHAR8:
+                tf, mt, f8 = _EXACT_CHAR8[mapped]
+                return Ch(mapped, tf, mt, f8)
+            if mapped != ch:
+                return Ch(mapped, TF_TEXT, ord(mapped), None)
         return Ch(ch, TF_TEXT, ord(ch), None)
     if ch in _SPACES:
         return _make_space("space_math")
@@ -413,15 +439,15 @@ def _clean_spaces(row):
         has_text = any(c.style == "space_text" for c in run)
         explicit_gap = has_keep or len(run) >= 2
 
+        if not has_keep and (_is_op(prev) or _is_op(nxt)):
+            continue
+
         if has_text or _is_text_char(prev) or _is_text_char(nxt):
             count = min(len(run), 3) if has_keep else 1
             out.extend(_make_space("space_text") for _ in range(count))
             continue
 
         if isinstance(nxt, tuple) and nxt[0] == "script":
-            continue
-
-        if not has_keep and (_is_op(prev) or _is_op(nxt)):
             continue
 
         if _is_condition_fence(nxt):
